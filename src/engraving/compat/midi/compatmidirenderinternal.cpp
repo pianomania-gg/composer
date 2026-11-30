@@ -2393,31 +2393,66 @@ void CompatMidiRendererInternal::doRenderSpanners(EventsHolder& events, Spanner*
     int staffIdx = static_cast<int>(s->staffIdx());
 
     if (s->isPedal()) {
-        PedalEvent lastEvent;
+        const int st = s->tick().ticks();
+        const int et = s->tick2().ticks();
+        if (et <= st) {
+            return;
+        }
 
-        if (!pedalEventList.empty()) {
-            lastEvent = pedalEventList.back();
+        const RepeatList& repeatList = score->repeatList();
+        const int maxUtick = !repeatList.empty()
+                             ? repeatList.back()->utick + repeatList.back()->len()
+                             : std::numeric_limits<int>::max();
+
+        struct UnfoldedPedalSpan {
+            int uStart = 0;
+            int uEnd = 0;
+            int scoreEnd = 0;
+        };
+
+        std::vector<UnfoldedPedalSpan> unfoldedSpans;
+        if (repeatList.empty()) {
+            unfoldedSpans.push_back({ st, et, et });
         } else {
-            lastEvent = { 0, true, staffIdx };
-        }
+            for (const RepeatSegment* rs : repeatList) {
+                const int rsStart = rs->tick;
+                const int rsEnd = rs->endTick();
+                const int segStart = std::max(st, rsStart);
+                const int segEnd = std::min(et, rsEnd);
+                if (segStart >= segEnd) {
+                    continue;
+                }
 
-        int st = s->tick().ticks();
+                const int tickOffset = rs->utick - rs->tick;
+                const int uStart = segStart + tickOffset;
+                const int uEnd = segEnd + tickOffset;
 
-        if (!lastEvent.on && lastEvent.tick >= (st + 2)) {
-            pedalEventList.emplace(pedalEventList.cend() - 1,
-                                   st + (2 - MScore::pedalEventsMinTicks), false, staffIdx);
-        }
-        int a = st + 2;
-        pedalEventList.emplace_back(a, true, staffIdx);
-
-        int t = s->tick2().ticks() + (2 - MScore::pedalEventsMinTicks);
-        if (!score->repeatList().empty()) {
-            const RepeatSegment& lastRepeat = *score->repeatList().back();
-            if (t > lastRepeat.utick + lastRepeat.len()) {
-                t = lastRepeat.utick + lastRepeat.len();
+                if (!unfoldedSpans.empty()
+                    && segStart == rsStart
+                    && st < rsStart
+                    && unfoldedSpans.back().scoreEnd == rsStart
+                    && unfoldedSpans.back().uEnd == uStart) {
+                    unfoldedSpans.back().uEnd = uEnd;
+                    unfoldedSpans.back().scoreEnd = segEnd;
+                } else {
+                    unfoldedSpans.push_back({ uStart, uEnd, segEnd });
+                }
             }
         }
-        pedalEventList.emplace_back(t, false, staffIdx);
+
+        for (const UnfoldedPedalSpan& span : unfoldedSpans) {
+            const int onTick = span.uStart + 2;
+            int offTick = span.uEnd + (2 - MScore::pedalEventsMinTicks);
+            if (offTick > maxUtick) {
+                offTick = maxUtick;
+            }
+            if (offTick <= onTick) {
+                continue;
+            }
+
+            pedalEventList.emplace_back(onTick, true, staffIdx);
+            pedalEventList.emplace_back(offTick, false, staffIdx);
+        }
     } else if (s->isVibrato()) {
         int stick = s->tick().ticks();
         int etick = s->tick2().ticks();

@@ -324,6 +324,7 @@ private slots:
     void voltaRestorationAndAppoggiaturaPhrasing();
     void briefForteIslandInQuietContextIsModeratedWhileSustainedForteProjects();
     void unmarkedSixteenMeasureMelodyShapesFourBarPhraseArches();
+    void pedalsFollowExpandedRepeatsAndVoltas();
 
 private:
     bool exportFixture(const QString& fixtureName, MidiFile& midiFile, std::vector<ExportedMidiNote>& notes);
@@ -2331,6 +2332,51 @@ void MidiExportTimingTests::unmarkedSixteenMeasureMelodyShapesFourBarPhraseArche
     }
     QVERIFY2(vMax - vMin >= 8,
              qPrintable(QString("16-bar phrase range was only %1 (%2..%3)").arg(vMax - vMin).arg(vMin).arg(vMax)));
+}
+
+void MidiExportTimingTests::pedalsFollowExpandedRepeatsAndVoltas()
+{
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportFixture("pianomania_repeat_volta_pedal.mscx", midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    // Expanded playback: m1 (60) @0, m2/1st (62) @960, m1 (60) @1920, m3/2nd (64) @2880, m4 (65) @3840.
+    std::sort(notes.begin(), notes.end(), [](const ExportedMidiNote& left, const ExportedMidiNote& right) {
+        return std::tie(left.start, left.pitch) < std::tie(right.start, right.pitch);
+    });
+    QCOMPARE(static_cast<int>(notes.size()), 5);
+    QCOMPARE(notes[0].pitch, 60);
+    QCOMPARE(notes[0].start, 0);
+    QCOMPARE(notes[1].pitch, 62);
+    QCOMPARE(notes[1].start, 960);
+    QCOMPARE(notes[2].pitch, 60);
+    QCOMPARE(notes[2].start, 1920);
+    QCOMPARE(notes[3].pitch, 64);
+    QCOMPARE(notes[3].start, 2880);
+    QCOMPARE(notes[4].pitch, 65);
+    QCOMPARE(notes[4].start, 3840);
+
+    std::vector<std::pair<int, int> > pedalEvents;
+    for (const MidiTrack& track : midiFile.tracks()) {
+        for (const auto& item : track.events()) {
+            const MidiEvent& ev = item.second;
+            if (ev.type() == ME_CONTROLLER && ev.controller() == CTRL_SUSTAIN) {
+                pedalEvents.emplace_back(item.first, ev.value());
+            }
+        }
+    }
+
+    QCOMPARE(static_cast<int>(pedalEvents.size()), 10);
+    // 5 full-measure pedals matching the 5 unfolded measures (0..960, 960..1920, 1920..2880, 2880..3840, 3840..4800).
+    const int expectedStarts[5] = { 2, 962, 1922, 2882, 3842 };
+    const int expectedEnds[5] = { 961, 1921, 2881, 3841, 4800 };
+    for (int i = 0; i < 5; ++i) {
+        QCOMPARE(pedalEvents[i * 2].first, expectedStarts[i]);
+        QCOMPARE(pedalEvents[i * 2].second, 127);
+        QCOMPARE(pedalEvents[i * 2 + 1].first, expectedEnds[i]);
+        QCOMPARE(pedalEvents[i * 2 + 1].second, 0);
+    }
 }
 
 QTEST_MAIN(MidiExportTimingTests)
