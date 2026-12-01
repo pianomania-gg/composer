@@ -597,6 +597,7 @@ bool ExportMidi::write(QIODevice* device, bool midiExpandRepeats, bool exportRPN
     context.sndController = CompatMidiRender::getControllerForSnd(m_score, synthState.ccToUse());
     context.useDefaultArticulations = false;
     context.applyCaesuras = true;
+    context.pianomaniaVelocityModel = true;
 
     CompatMidiRender::renderScore(m_score, events, context, midiExpandRepeats);
 

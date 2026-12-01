@@ -33,6 +33,7 @@
 
 #include "pitchwheelrenderer.h"
 #include "pausemap.h"
+#include "pianomaniavelocity.h"
 #include "velocitymap.h"
 
 namespace mu::engraving {
@@ -165,6 +166,7 @@ public:
         bool instrumentsHaveEffects = false; //!when effect is applied, new channel should be used
         bool useDefaultArticulations = false; //!using default articulations means ignoring the ones stored for each instrument
         bool applyCaesuras = false; //! to add pauses (caesura) between midi events
+        bool pianomaniaVelocityModel = false;
         HarmonyChannelSetting harmonyChannelSetting = HarmonyChannelSetting::DEFAULT;
         std::unordered_set<std::string> partsWithMutedHarmony;
 
@@ -176,6 +178,7 @@ public:
 
         std::shared_ptr<ChannelLookup> channels = std::make_shared<ChannelLookup>();
         std::shared_ptr<PauseMap> pauseMap = std::make_shared<PauseMap>();
+        std::shared_ptr<PianomaniaVelocityModel> pianomaniaVelocities;
     };
 
     explicit CompatMidiRendererInternal(Score* s);
@@ -246,9 +249,11 @@ private:
                           MidiInstrumentEffect effect);
 
     void collectMeasureEvents(EventsHolder& events, Measure const* m, const Staff* sctx, int tickOffset,
-                              PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords);
+                              PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords,
+                              int measureRepeatTickOffset = 0);
     void doCollectMeasureEvents(EventsHolder& events, Measure const* m, const Staff* sctx, int tickOffset,
-                                PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords);
+                                PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords,
+                                int measureRepeatTickOffset = 0);
 
     struct ChordParams {
         bool letRing = false;
@@ -259,7 +264,8 @@ private:
 
     ChordParams collectChordParams(const Chord* chord, int tickOffset) const;
     void collectGraceBeforeChordEvents(Chord* chord, Chord* prevChord, EventsHolder& events, double veloMultiplier, Staff* st,
-                                       int tickOffset, PitchWheelRenderer& pitchWheelRenderer, MidiInstrumentEffect effect);
+                                       int tickOffset, PitchWheelRenderer& pitchWheelRenderer, MidiInstrumentEffect effect,
+                                       int measureRepeatTickOffset = 0);
     void fillArticulationsInfo();
 
     Score* score = nullptr;

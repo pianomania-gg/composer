@@ -112,6 +112,7 @@ struct CollectNoteParams {
     int graceOffsetOff = 0;
     int endLetRingTick = 0;
     int previousChordTicks = -1;
+    int measureRepeatTickOffset = 0;
     bool letRingNote = false;
     MidiInstrumentEffect effect = MidiInstrumentEffect::NONE;
     bool callAllSoundOff = false;//NoteOn silence channel
@@ -1341,6 +1342,7 @@ static void collectNote(EventsHolder& events, const Note* note, const CollectNot
     if (applyGeneratedPlaybackNoteOff && nels > 1) {
         mainEventIndex = CompatMidiRendererInternal::canonicalWrittenNoteEventIndex(nel);
     }
+    int playableEventIndex = 0;
     for (size_t i = 0; i < nels; ++i) {
         const NoteEvent& e = nel[i];     // we make an explicit const ref, not a const copy.  no need to copy as we won't change the original object.
         const Note* tremoloOwner = e.tremoloWrittenOwner().captured
@@ -1426,11 +1428,38 @@ static void collectNote(EventsHolder& events, const Note* note, const CollectNot
             }
         }
 
-        // Get the velocity used for this note from the staff
-        // This allows correct playback of tremolos even without SND enabled.
-        Fraction nonUnwoundTick = Fraction::fromTicks(on - noteParams.tickOffset);
-        int velo = context.velocitiesByTrack.at(note->track()).val(nonUnwoundTick) * noteParams.velocityMultiplier * e.velocityMultiplier();
         if (e.play()) {
+            const Note* velocityNote = tremoloOwner ? tremoloOwner : note;
+            bool isGeneratedOrnamentSubNote = false;
+            // Pianomania reserves note-off velocity 127 for generated nonvisual playback
+            // notes only. Written grace notes are score notes and must keep normal note-off velocity.
+            if (tremoloOwner) {
+                if (!tremoloOwner->visible() || on - noteParams.tickOffset != tremoloFirstTickByOwner.at(tremoloOwner)) {
+                    isGeneratedOrnamentSubNote = true;
+                }
+            } else if (!isGrace && isInvisibleScoreNote) {
+                isGeneratedOrnamentSubNote = true;
+            } else if (applyGeneratedPlaybackNoteOff && mainEventIndex >= 0 && static_cast<int>(i) != mainEventIndex) {
+                isGeneratedOrnamentSubNote = true;
+            }
+
+            // Get the velocity used for this note from the staff
+            // This allows correct playback of tremolos even without SND enabled.
+            Fraction nonUnwoundTick = Fraction::fromTicks(on - noteParams.tickOffset);
+            int velo = 0;
+            if (context.pianomaniaVelocityModel && context.pianomaniaVelocities) {
+                velo = context.pianomaniaVelocities->noteVelocity(
+                    velocityNote, nonUnwoundTick, isGeneratedOrnamentSubNote, playableEventIndex,
+                    noteParams.measureRepeatTickOffset);
+                if (e.velocityMultiplier() < 1.0) {
+                    velo = static_cast<int>(std::lround(velo * e.velocityMultiplier()));
+                }
+            } else {
+                velo = context.velocitiesByTrack.at(note->track()).val(nonUnwoundTick)
+                       * noteParams.velocityMultiplier * e.velocityMultiplier();
+            }
+            ++playableEventIndex;
+
             PlayNoteParams playParams;
             MidiInstrumentEffect eventEffect = noteEffect;
             int eventChannel = noteChannel;
@@ -1438,15 +1467,7 @@ static void collectNote(EventsHolder& events, const Note* note, const CollectNot
             playParams.velo = std::clamp(velo, 1, 127);
             playParams.onTime = std::max(0, on - noteParams.graceOffsetOn);
             playParams.offTime = std::max(0, off - noteParams.graceOffsetOff);
-            // Pianomania reserves note-off velocity 127 for generated nonvisual playback
-            // notes only. Written grace notes are score notes and must keep normal note-off velocity.
-            if (tremoloOwner) {
-                if (!tremoloOwner->visible() || on - noteParams.tickOffset != tremoloFirstTickByOwner.at(tremoloOwner)) {
-                    playParams.noteOffVelocity = ORNAMENT_NOTE_OFF_VELOCITY;
-                }
-            } else if (!isGrace && isInvisibleScoreNote) {
-                playParams.noteOffVelocity = ORNAMENT_NOTE_OFF_VELOCITY;
-            } else if (applyGeneratedPlaybackNoteOff && mainEventIndex >= 0 && static_cast<int>(i) != mainEventIndex) {
+            if (isGeneratedOrnamentSubNote) {
                 playParams.noteOffVelocity = ORNAMENT_NOTE_OFF_VELOCITY;
             }
 
@@ -1649,7 +1670,8 @@ static ChordRest* findPreviousChordRestForGraceOffset(const Chord* chord)
 void CompatMidiRendererInternal::collectGraceBeforeChordEvents(Chord* chord, Chord* prevChord, EventsHolder& events, double veloMultiplier,
                                                                Staff* st,
                                                                int tickOffset,
-                                                               PitchWheelRenderer& pitchWheelRenderer, MidiInstrumentEffect effect)
+                                                               PitchWheelRenderer& pitchWheelRenderer, MidiInstrumentEffect effect,
+                                                               int measureRepeatTickOffset)
 {
     // calculate offset for grace notes here
     const auto& grChords = chord->graceNotesBefore();
@@ -1718,6 +1740,7 @@ void CompatMidiRendererInternal::collectGraceBeforeChordEvents(Chord* chord, Cho
                 params.effect = effect;
                 params.velocityMultiplier = veloMultiplier;
                 params.tickOffset = tickOffset;
+                params.measureRepeatTickOffset = measureRepeatTickOffset;
 
                 bool isGraceBend = (note->bendFor() && note->bendFor()->bendType() == GuitarBendType::GRACE_NOTE_BEND);
                 if (previousGraceChordRest) {
@@ -1773,7 +1796,8 @@ bool shouldPlayHammerOn(const Chord* chord)
 
 static void collectTurnBetweenNotes(EventsHolder& events, Trill* trill, Chord* startChord, Staff* staff,
                                     double veloMultiplier, int tickOffset, PitchWheelRenderer& pitchWheelRenderer,
-                                    MidiInstrumentEffect effect, const CompatMidiRendererInternal::Context& context)
+                                    MidiInstrumentEffect effect, const CompatMidiRendererInternal::Context& context,
+                                    int measureRepeatTickOffset = 0)
 {
     if (!trill || !startChord || !staff) {
         return;
@@ -1813,6 +1837,7 @@ static void collectTurnBetweenNotes(EventsHolder& events, Trill* trill, Chord* s
     const Instrument* instr = startChord->part()->instrument(startChord->tick());
     int noteChannel = getChannel(instr, note, effect, context);
 
+    int playableEventIndex = 0;
     for (const NoteEvent& e : turnEvents) {
         if (!e.play()) {
             continue;
@@ -1823,7 +1848,17 @@ static void collectTurnBetweenNotes(EventsHolder& events, Trill* trill, Chord* s
         int off = on + (turnTicks * e.len()) / NoteEvent::NOTE_LENGTH - 1;
 
         Fraction nonUnwoundTick = Fraction::fromTicks(on - tickOffset);
-        int velo = context.velocitiesByTrack.at(note->track()).val(nonUnwoundTick) * veloMultiplier * e.velocityMultiplier();
+        int velo = 0;
+        if (context.pianomaniaVelocityModel && context.pianomaniaVelocities) {
+            velo = context.pianomaniaVelocities->noteVelocity(
+                note, nonUnwoundTick, true, playableEventIndex, measureRepeatTickOffset);
+            if (e.velocityMultiplier() < 1.0) {
+                velo = static_cast<int>(std::lround(velo * e.velocityMultiplier()));
+            }
+        } else {
+            velo = context.velocitiesByTrack.at(note->track()).val(nonUnwoundTick) * veloMultiplier * e.velocityMultiplier();
+        }
+        ++playableEventIndex;
 
         PlayNoteParams playParams;
         playParams.channel = noteChannel;
@@ -1873,7 +1908,8 @@ CompatMidiRendererInternal::ChordParams CompatMidiRendererInternal::collectChord
 //---------------------------------------------------------
 
 void CompatMidiRendererInternal::doCollectMeasureEvents(EventsHolder& events, Measure const* m, const Staff* staff, int tickOffset,
-                                                        PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords)
+                                                        PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords,
+                                                        int measureRepeatTickOffset)
 {
     staff_idx_t firstStaffIdx = staff->idx();
     for (Staff* st : staff->masterScore()->staves()) {
@@ -1940,13 +1976,15 @@ void CompatMidiRendererInternal::doCollectMeasureEvents(EventsHolder& events, Me
                 effect = MidiInstrumentEffect::HAMMER_PULL;
             }
 
-            collectGraceBeforeChordEvents(chord, prevChords[voice], events, veloMultiplier, st1, tickOffset, pitchWheelRenderer, effect);
+            collectGraceBeforeChordEvents(chord, prevChords[voice], events, veloMultiplier, st1, tickOffset, pitchWheelRenderer, effect,
+                                          measureRepeatTickOffset);
 
             Instrument* instr = st1->part()->instrument(tick);
             for (const Note* note : chord->notes()) {
                 CollectNoteParams params;
                 params.velocityMultiplier = veloMultiplier;
                 params.tickOffset = tickOffset;
+                params.measureRepeatTickOffset = measureRepeatTickOffset;
                 params.letRingNote = chordParams.letRing;
                 params.endLetRingTick = chordParams.endLetRingTick;
                 if (m_context.instrumentsHaveEffects) {
@@ -1966,6 +2004,7 @@ void CompatMidiRendererInternal::doCollectMeasureEvents(EventsHolder& events, Me
                         CollectNoteParams params;
                         params.velocityMultiplier = veloMultiplier;
                         params.tickOffset = tickOffset;
+                        params.measureRepeatTickOffset = measureRepeatTickOffset;
                         params.effect = effect;
                         collectNote(events, note, params, st1, pitchWheelRenderer, m_context);
                     }
@@ -1977,7 +2016,7 @@ void CompatMidiRendererInternal::doCollectMeasureEvents(EventsHolder& events, Me
                     continue;
                 }
                 collectTurnBetweenNotes(events, toTrill(spanner), chord, st1, veloMultiplier, tickOffset,
-                                        pitchWheelRenderer, effect, m_context);
+                                        pitchWheelRenderer, effect, m_context, measureRepeatTickOffset);
             }
 
             prevChords[voice] = chord;
@@ -2173,9 +2212,10 @@ CompatMidiRendererInternal::CompatMidiRendererInternal(Score* s)
 //---------------------------------------------------------
 
 void CompatMidiRendererInternal::collectMeasureEvents(EventsHolder& events, Measure const* m, const Staff* staff, int tickOffset,
-                                                      PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords)
+                                                      PitchWheelRenderer& pitchWheelRenderer, std::array<Chord*, VOICES>& prevChords,
+                                                      int measureRepeatTickOffset)
 {
-    doCollectMeasureEvents(events, m, staff, tickOffset, pitchWheelRenderer, prevChords);
+    doCollectMeasureEvents(events, m, staff, tickOffset, pitchWheelRenderer, prevChords, measureRepeatTickOffset);
 
     collectProgramChanges(events, m, staff, tickOffset);
 }
@@ -2210,7 +2250,7 @@ void CompatMidiRendererInternal::renderStaff(EventsHolder& events, const Staff* 
                 }
 
                 int offset = (m->tick() - playMeasure->tick()).ticks();
-                collectMeasureEvents(events, playMeasure, staff, tickOffset + offset, pitchWheelRenderer, prevChords);
+                collectMeasureEvents(events, playMeasure, staff, tickOffset + offset, pitchWheelRenderer, prevChords, offset);
             } else {
                 lastMeasure = m;
                 collectMeasureEvents(events, lastMeasure, staff, tickOffset, pitchWheelRenderer, prevChords);
@@ -2452,6 +2492,9 @@ void CompatMidiRendererInternal::renderScore(EventsHolder& events, const Context
 
     score->updateChannel();
     fillScoreVelocities(score, m_context);
+    if (m_context.pianomaniaVelocityModel) {
+        m_context.pianomaniaVelocities = PianomaniaVelocityModel::build(score);
+    }
 
     // create note & other events
     for (const Staff* st : score->staves()) {
