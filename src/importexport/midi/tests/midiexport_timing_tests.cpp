@@ -29,10 +29,15 @@
 #include <vector>
 
 #include <QBuffer>
+#include <QFile>
+#include <QTemporaryDir>
 
 #include "testbase.h"
 
+#include "engraving/compat/mscxcompat.h"
+#include "engraving/compat/scoreaccess.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/infrastructure/localfileinfoprovider.h"
 #include "importexport/midi/internal/midiexport/exportmidi.h"
 
 using namespace mu::engraving;
@@ -311,9 +316,18 @@ private slots:
     void spanningRollsStaggerEveryCoveredNoteInSignOrder();
     void spanningBracketsAndPlaybackDisabledRollsAttackTogether();
     void bracketedChordsKeepOrdinaryArticulationAndOrnamentPlayback();
+    void verbalExpressionAndSameStaffPolyphonySeparateMelodyFromTriplets();
+    void contextualSforzandoAndMarcatoProjectWithoutSpikingOrCorruptingBaseline();
+    void chainedDecrescendoHairpinsNeverCollapseWhileCircledTipTapersAlNiente();
+    void sameTickGrandStaffDynamicsDoNotOverwriteEachOther();
+    void unmarkedPassageShapesDynamicsDeterministicallyAndTrillsDoNotInheritAccent();
+    void voltaRestorationAndAppoggiaturaPhrasing();
+    void briefForteIslandInQuietContextIsModeratedWhileSustainedForteProjects();
+    void unmarkedSixteenMeasureMelodyShapesFourBarPhraseArches();
 
 private:
     bool exportFixture(const QString& fixtureName, MidiFile& midiFile, std::vector<ExportedMidiNote>& notes);
+    bool exportMscxXml(const QByteArray& mscxXml, MidiFile& midiFile, std::vector<ExportedMidiNote>& notes);
 };
 
 void MidiExportTimingTests::initTestCase()
@@ -501,6 +515,53 @@ bool MidiExportTimingTests::exportFixture(const QString& fixtureName, MidiFile& 
             return false;
         }
     } catch (...) {
+        return false;
+    }
+
+    notes = collectMidiNotes(midiFile);
+    return true;
+}
+
+bool MidiExportTimingTests::exportMscxXml(const QByteArray& mscxXml, MidiFile& midiFile, std::vector<ExportedMidiNote>& notes)
+{
+    QTemporaryDir tempDir;
+    if (!tempDir.isValid()) {
+        return false;
+    }
+
+    const QString path = tempDir.filePath("velocity_test.mscx");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(mscxXml) != mscxXml.size()) {
+        return false;
+    }
+    file.close();
+
+    MasterScore* score = compat::ScoreAccess::createMasterScoreWithBaseStyle(nullptr);
+    score->setFileInfoProvider(std::make_shared<LocalFileInfoProvider>(path));
+    if (!compat::loadMsczOrMscx(score, path, false)) {
+        delete score;
+        return false;
+    }
+
+    for (Score* s : score->scoreList()) {
+        s->doLayout();
+    }
+
+    QBuffer buffer;
+    if (!buffer.open(QIODevice::ReadWrite)) {
+        delete score;
+        return false;
+    }
+
+    ExportMidi exportMidi(score);
+    const bool writeOk = exportMidi.write(&buffer, true, true);
+    delete score;
+    if (!writeOk) {
+        return false;
+    }
+
+    buffer.seek(0);
+    if (!midiFile.read(&buffer)) {
         return false;
     }
 
@@ -1460,6 +1521,816 @@ void MidiExportTimingTests::writtenAfterGraceTurnPlaysAtTrillSpeed()
     }
     QCOMPARE(lastGenerated.pitch, 72);
     QVERIFY(lastGenerated.end < written[0].start);
+}
+
+void MidiExportTimingTests::verbalExpressionAndSameStaffPolyphonySeparateMelodyFromTriplets()
+{
+    const QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <clef staff="2">F</clef>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Expression><text>sempre pianissimo e senza sordini</text></Expression>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Dynamic><subtype>pp</subtype><velocity>33</velocity></Dynamic>
+          <Chord><durationType>half</durationType><dots>1</dots><Note><pitch>68</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>68</pitch><tpc>22</tpc></Note></Chord>
+        </voice>
+        <voice>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+          <Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>
+          <Chord><durationType>eighth</durationType><Note><pitch>56</pitch><tpc>22</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>61</pitch><tpc>21</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <endTuplet/>
+        </voice>
+      </Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>whole</durationType><Note><pitch>37</pitch><tpc>21</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>whole</durationType><Note><pitch>37</pitch><tpc>21</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    // Bar 1 starts in pp (Band 1: 31..60) from verbal expression; no mf (80) -> pp (33) cliff.
+    const std::vector<ExportedMidiNote> bar1 = notesInRange(notes, 0, 1920);
+    QVERIFY(bar1.size() >= 13);
+    for (const ExportedMidiNote& n : bar1) {
+        QVERIFY2(n.onVelocity >= 31 && n.onVelocity <= 60,
+                 qPrintable(QString("Bar 1 note pitch=%1 vel=%2 outside Band 1").arg(n.pitch).arg(n.onVelocity)));
+    }
+
+    // Bar 2: Voice 1 melody (pitch 68) sings clearly above Voice 2 triplets (56, 61, 64), both in Band 1.
+    const std::vector<ExportedMidiNote> melody = notesForPitchInRange(notes, 68, 1920, 3840);
+    const std::vector<ExportedMidiNote> bar2Notes = notesInRange(notes, 1920, 3840);
+    QCOMPARE(static_cast<int>(melody.size()), 2);
+
+    int tripletSum = 0;
+    int tripletCount = 0;
+    for (const ExportedMidiNote& n : bar2Notes) {
+        QVERIFY(n.onVelocity >= 31 && n.onVelocity <= 60);
+        if (n.pitch == 56 || n.pitch == 61 || n.pitch == 64) {
+            tripletSum += n.onVelocity;
+            ++tripletCount;
+        }
+    }
+    QCOMPARE(tripletCount, 12);
+    const double tripletMean = static_cast<double>(tripletSum) / static_cast<double>(tripletCount);
+    for (const ExportedMidiNote& m : melody) {
+        const double separation = static_cast<double>(m.onVelocity) - tripletMean;
+        QVERIFY2(separation >= 10.0 && separation <= 20.0,
+                 qPrintable(QString("Melody %1 vs triplet mean %2").arg(m.onVelocity).arg(tripletMean)));
+    }
+}
+
+void MidiExportTimingTests::contextualSforzandoAndMarcatoProjectWithoutSpikingOrCorruptingBaseline()
+{
+    const QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>p</subtype><velocity>96</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Dynamic><subtype>sf</subtype><velocity>112</velocity></Dynamic>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Articulation><subtype>articMarcatoAbove</subtype></Articulation>
+            <Note><pitch>62</pitch><tpc>16</tpc></Note>
+          </Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>65</pitch><tpc>13</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>69</pitch><tpc>17</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    const std::vector<ExportedMidiNote> c4 = notesForPitchInRange(notes, 60, 0, 480);
+    const std::vector<ExportedMidiNote> d4 = notesForPitchInRange(notes, 62, 480, 960);
+    const std::vector<ExportedMidiNote> following = notesInRange(notes, 960, 3840);
+    QCOMPARE(static_cast<int>(c4.size()), 1);
+    QCOMPARE(static_cast<int>(d4.size()), 1);
+    QCOMPARE(static_cast<int>(following.size()), 6);
+
+    // Corrupt legacy XML <velocity>96</velocity> on <Dynamic><subtype>p</subtype> is ignored.
+    QVERIFY(c4.front().onVelocity >= 31 && c4.front().onVelocity <= 60);
+
+    // sf + marcato in p projects cleanly (~68..82) instead of saturating to 127.
+    QVERIFY2(d4.front().onVelocity >= 68 && d4.front().onVelocity <= 84,
+             qPrintable(QString("sf+marcato velocity was %1").arg(d4.front().onVelocity)));
+
+    // Immediate restoration of p baseline for all subsequent notes.
+    for (const ExportedMidiNote& n : following) {
+        QVERIFY2(n.onVelocity >= 31 && n.onVelocity <= 60,
+                 qPrintable(QString("Post-sf note pitch=%1 vel=%2 did not restore p").arg(n.pitch).arg(n.onVelocity)));
+    }
+}
+
+void MidiExportTimingTests::chainedDecrescendoHairpinsNeverCollapseWhileCircledTipTapersAlNiente()
+{
+    const QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>p</subtype><velocity>49</velocity></Dynamic>
+          <Spanner type="HairPin"><HairPin><subtype>1</subtype></HairPin><next><location><measures>1</measures></location></next></Spanner>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>59</pitch><tpc>19</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Spanner type="HairPin"><prev><location><measures>-1</measures></location></prev></Spanner>
+          <Spanner type="HairPin"><HairPin><subtype>1</subtype></HairPin><next><location><measures>1</measures></location></next></Spanner>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>59</pitch><tpc>19</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Spanner type="HairPin"><prev><location><measures>-1</measures></location></prev></Spanner>
+          <Spanner type="HairPin"><HairPin><subtype>1</subtype></HairPin><next><location><measures>1</measures></location></next></Spanner>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>59</pitch><tpc>19</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Spanner type="HairPin"><prev><location><measures>-1</measures></location></prev></Spanner>
+          <Spanner type="HairPin"><HairPin><subtype>1</subtype></HairPin><next><location><measures>1</measures></location></next></Spanner>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>59</pitch><tpc>19</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Spanner type="HairPin"><prev><location><measures>-1</measures></location></prev></Spanner>
+          <Spanner type="HairPin"><HairPin><subtype>1</subtype><hairpinCircledTip>1</hairpinCircledTip></HairPin><next><location><fractions>3/4</fractions></location></next></Spanner>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Spanner type="HairPin"><prev><location><fractions>-3/4</fractions></location></prev></Spanner>
+          <Chord><durationType>quarter</durationType><Note><pitch>59</pitch><tpc>19</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    const std::vector<ExportedMidiNote> bars1To4 = notesInRange(notes, 0, 4 * 1920);
+    QCOMPARE(static_cast<int>(bars1To4.size()), 16);
+    for (const ExportedMidiNote& n : bars1To4) {
+        QVERIFY2(n.onVelocity >= 33,
+                 qPrintable(QString("Chained dim collapsed to %1").arg(n.onVelocity)));
+    }
+
+    // Bar 5 uses hairpinCircledTip (al niente), tapering into 26..30 (never 1).
+    const std::vector<ExportedMidiNote> bar5Last = notesForPitchInRange(notes, 59, 4 * 1920 + 1440, 5 * 1920);
+    QCOMPARE(static_cast<int>(bar5Last.size()), 1);
+    QVERIFY2(bar5Last.front().onVelocity >= 26 && bar5Last.front().onVelocity <= 30,
+             qPrintable(QString("Al niente end note velocity was %1").arg(bar5Last.front().onVelocity)));
+}
+
+void MidiExportTimingTests::sameTickGrandStaffDynamicsDoNotOverwriteEachOther()
+{
+    const QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <clef staff="2">F</clef>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>f</subtype><velocity>96</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>77</pitch><tpc>13</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>p</subtype><velocity>49</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>52</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>53</pitch><tpc>13</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    const std::vector<ExportedMidiNote> rh = notesForPitches(notes, { 72, 74, 76, 77 });
+    const std::vector<ExportedMidiNote> lh = notesForPitches(notes, { 48, 50, 52, 53 });
+    QCOMPARE(static_cast<int>(rh.size()), 4);
+    QCOMPARE(static_cast<int>(lh.size()), 4);
+
+    int rhMax = 0;
+    for (const ExportedMidiNote& n : rh) {
+        QVERIFY2(n.onVelocity >= 84 && n.onVelocity <= 98,
+                 qPrintable(QString("RH f velocity was %1").arg(n.onVelocity)));
+        rhMax = std::max(rhMax, n.onVelocity);
+    }
+    QVERIFY2(rhMax >= 91, qPrintable(QString("RH f peak was %1").arg(rhMax)));
+    for (const ExportedMidiNote& n : lh) {
+        QVERIFY2(n.onVelocity >= 31 && n.onVelocity <= 60,
+                 qPrintable(QString("LH p velocity was %1").arg(n.onVelocity)));
+    }
+}
+
+void MidiExportTimingTests::unmarkedPassageShapesDynamicsDeterministicallyAndTrillsDoNotInheritAccent()
+{
+    const QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>eighth</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>eighth</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord>
+            <durationType>half</durationType>
+            <Articulation><subtype>articMarcatoAbove</subtype></Articulation>
+            <Ornament><subtype>ornamentTrill</subtype></Ornament>
+            <Note><pitch>72</pitch><tpc>14</tpc></Note>
+          </Chord>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    const std::vector<ExportedMidiNote> bar1 = notesInRange(notes, 0, 1920);
+    QCOMPARE(static_cast<int>(bar1.size()), 8);
+    std::set<int> distinctVels;
+    int bar1Min = 127;
+    int bar1Max = 0;
+    for (const ExportedMidiNote& n : bar1) {
+        QVERIFY2(n.onVelocity >= 61 && n.onVelocity <= 90,
+                 qPrintable(QString("Unmarked velocity %1 outside Band 2").arg(n.onVelocity)));
+        distinctVels.insert(n.onVelocity);
+        bar1Min = std::min(bar1Min, n.onVelocity);
+        bar1Max = std::max(bar1Max, n.onVelocity);
+    }
+    QVERIFY(distinctVels.size() >= 3);
+    QVERIFY(bar1Max - bar1Min >= 4);
+
+    // Trill in Bar 2: principal written attack gets marcato accent, generated sub-notes (offVelocity == 127) do not.
+    const std::vector<ExportedMidiNote> bar2 = notesInRange(notes, 1920, 3840);
+    QVERIFY(bar2.size() >= 4);
+    QCOMPARE(bar2.front().offVelocity, 64);
+    QVERIFY2(bar2.front().onVelocity >= 86,
+             qPrintable(QString("Principal marcato+trill note velocity was %1").arg(bar2.front().onVelocity)));
+    std::set<int> trillSubVels;
+    for (size_t i = 1; i < bar2.size(); ++i) {
+        QCOMPARE(bar2[i].offVelocity, 127);
+        QVERIFY2(bar2[i].onVelocity <= 78,
+                 qPrintable(QString("Generated trill sub-note inherited accent: %1").arg(bar2[i].onVelocity)));
+        trillSubVels.insert(bar2[i].onVelocity);
+    }
+    QVERIFY(trillSubVels.size() >= 2);
+}
+
+void MidiExportTimingTests::voltaRestorationAndAppoggiaturaPhrasing()
+{
+    const QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>p</subtype><velocity>49</velocity></Dynamic>
+          <Chord><durationType>half</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>half</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <endRepeat>2</endRepeat>
+        <voice>
+          <Spanner type="Volta">
+            <Volta>
+              <endHookType>1</endHookType>
+              <beginText>1.</beginText>
+              <endings>1</endings>
+            </Volta>
+            <next><location><measures>1</measures></location></next>
+          </Spanner>
+          <Dynamic><subtype>f</subtype><velocity>96</velocity></Dynamic>
+          <Chord><durationType>whole</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Spanner type="Volta"><prev><location><measures>-1</measures></location></prev></Spanner>
+          <Spanner type="Volta">
+            <Volta>
+              <beginText>2.</beginText>
+              <endings>2</endings>
+            </Volta>
+            <next><location><measures>1</measures></location></next>
+          </Spanner>
+          <Chord>
+            <durationType>eighth</durationType>
+            <appoggiatura/>
+            <Note><pitch>67</pitch><tpc>15</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note><pitch>65</pitch><tpc>13</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>eighth</durationType>
+            <acciaccatura/>
+            <Note><pitch>71</pitch><tpc>19</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note><pitch>69</pitch><tpc>17</tpc></Note>
+          </Chord>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Spanner type="Volta"><prev><location><measures>-1</measures></location></prev></Spanner>
+          <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+
+    // Unwound ticks: Bar 1 (0..1920) -> Bar 2 1st ending (1920..3840, f) ->
+    // Bar 1 repeat (3840..5760, p) -> Bar 3 2nd ending (5760..7680, restored to p!).
+    const std::vector<ExportedMidiNote> ending2 = notesInRange(notes, 5760, 7680);
+    QCOMPARE(static_cast<int>(ending2.size()), 4);
+    for (const ExportedMidiNote& n : ending2) {
+        QVERIFY2(n.onVelocity >= 31 && n.onVelocity <= 60,
+                 qPrintable(QString("2nd ending note pitch=%1 vel=%2 stuck in f").arg(n.pitch).arg(n.onVelocity)));
+    }
+
+    const std::vector<ExportedMidiNote> appogg = notesForPitchInRange(notes, 67, 5760, 7680);
+    const std::vector<ExportedMidiNote> appoggMain = notesForPitchInRange(notes, 65, 5760, 7680);
+    const std::vector<ExportedMidiNote> acciacc = notesForPitchInRange(notes, 71, 5760, 7680);
+    const std::vector<ExportedMidiNote> acciaccMain = notesForPitchInRange(notes, 69, 5760, 7680);
+    QCOMPARE(static_cast<int>(appogg.size()), 1);
+    QCOMPARE(static_cast<int>(appoggMain.size()), 1);
+    QCOMPARE(static_cast<int>(acciacc.size()), 1);
+    QCOMPARE(static_cast<int>(acciaccMain.size()), 1);
+
+    // Long appoggiatura leans expressively; short acciaccatura is lighter than its parent note.
+    QVERIFY(appogg.front().onVelocity >= appoggMain.front().onVelocity);
+    QVERIFY(acciacc.front().onVelocity < acciaccMain.front().onVelocity);
+}
+
+void MidiExportTimingTests::briefForteIslandInQuietContextIsModeratedWhileSustainedForteProjects()
+{
+    // Part A: 1-bar <Dynamic>f</Dynamic> island in Bar 2 surrounded by p in Bar 1 & Bar 3.
+    const QByteArray islandXml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>p</subtype><velocity>49</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>65</pitch><tpc>13</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Dynamic><subtype>f</subtype><velocity>96</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>69</pitch><tpc>17</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Dynamic><subtype>p</subtype><velocity>49</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile islandMidi;
+    std::vector<ExportedMidiNote> islandNotes;
+    QVERIFY(exportMscxXml(islandXml, islandMidi, islandNotes));
+    QVERIFY(hasBalancedNotePairs(islandMidi));
+
+    const std::vector<ExportedMidiNote> bar2 = notesInRange(islandNotes, 1920, 3840);
+    QCOMPARE(static_cast<int>(bar2.size()), 4);
+    for (const ExportedMidiNote& n : bar2) {
+        QVERIFY2(n.onVelocity <= 89,
+                 qPrintable(QString("Brief 1-bar f island spiked to %1").arg(n.onVelocity)));
+        QVERIFY2(n.onVelocity >= 64,
+                 qPrintable(QString("Brief 1-bar f island too quiet: %1").arg(n.onVelocity)));
+    }
+
+    // Part B: 4-bar sustained <Dynamic>f</Dynamic> section (RH melody + LH chords) after p Bar 1.
+    const QByteArray sustainedXml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <clef staff="2">F</clef>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Dynamic><subtype>p</subtype><velocity>49</velocity></Dynamic>
+          <Chord><durationType>whole</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Dynamic><subtype>f</subtype><velocity>96</velocity></Dynamic>
+          <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>77</pitch><tpc>13</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>79</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>77</pitch><tpc>13</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>79</pitch><tpc>15</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>whole</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>whole</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>52</pitch><tpc>18</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>53</pitch><tpc>13</tpc></Note><Note><pitch>57</pitch><tpc>17</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>53</pitch><tpc>13</tpc></Note><Note><pitch>57</pitch><tpc>17</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>43</pitch><tpc>15</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>whole</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    MidiFile sustainedMidi;
+    std::vector<ExportedMidiNote> sustainedNotes;
+    QVERIFY(exportMscxXml(sustainedXml, sustainedMidi, sustainedNotes));
+    QVERIFY(hasBalancedNotePairs(sustainedMidi));
+
+    const std::vector<ExportedMidiNote> fSection = notesInRange(sustainedNotes, 1920, 5 * 1920);
+    int rhMax = 0;
+    for (const ExportedMidiNote& n : fSection) {
+        if (n.pitch >= 72) {
+            rhMax = std::max(rhMax, n.onVelocity);
+        } else {
+            QVERIFY2(n.onVelocity < 88,
+                     qPrintable(QString("Subordinate LH chord note pitch=%1 inflated to %2").arg(n.pitch).arg(n.onVelocity)));
+        }
+    }
+    QVERIFY2(rhMax >= 90, qPrintable(QString("Sustained f RH melody peak was %1").arg(rhMax)));
+}
+
+void MidiExportTimingTests::unmarkedSixteenMeasureMelodyShapesFourBarPhraseArches()
+{
+    QByteArray xml = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Style><spatium>1.75</spatium></Style>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <shortName>Pno.</shortName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP><maxPitchP>108</maxPitchP>
+        <instrumentId>keyboard.piano</instrumentId>
+        <Channel><program value="0"/></Channel>
+      </Instrument>
+    </Part>
+    <Staff id="1">
+)xml";
+
+    for (int bar = 0; bar < 16; ++bar) {
+        xml += "      <Measure>\n        <voice>\n";
+        if (bar == 0) {
+            xml += "          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>\n";
+        }
+        xml += "          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>\n";
+        xml += "          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>\n";
+        xml += "          <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>\n";
+        xml += "          <Chord><durationType>quarter</durationType><Note><pitch>65</pitch><tpc>13</tpc></Note></Chord>\n";
+        xml += "        </voice>\n      </Measure>\n";
+    }
+    xml += "    </Staff>\n  </Score>\n</museScore>\n";
+
+    MidiFile midiFile;
+    std::vector<ExportedMidiNote> notes;
+    QVERIFY(exportMscxXml(xml, midiFile, notes));
+    QVERIFY(hasBalancedNotePairs(midiFile));
+    QCOMPARE(static_cast<int>(notes.size()), 64);
+
+    int vMin = 127;
+    int vMax = 0;
+    for (const ExportedMidiNote& n : notes) {
+        QVERIFY2(n.onVelocity >= 61 && n.onVelocity <= 90,
+                 qPrintable(QString("Unmarked melody velocity %1 outside Band 2").arg(n.onVelocity)));
+        vMin = std::min(vMin, n.onVelocity);
+        vMax = std::max(vMax, n.onVelocity);
+    }
+    QVERIFY2(vMax - vMin >= 8,
+             qPrintable(QString("16-bar phrase range was only %1 (%2..%3)").arg(vMax - vMin).arg(vMin).arg(vMax)));
 }
 
 QTEST_MAIN(MidiExportTimingTests)

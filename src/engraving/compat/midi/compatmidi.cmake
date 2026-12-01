@@ -30,6 +30,8 @@ set(COMPAT_MIDI_SRC
     ${CMAKE_CURRENT_LIST_DIR}/compatmidirender.h
     ${CMAKE_CURRENT_LIST_DIR}/pausemap.cpp
     ${CMAKE_CURRENT_LIST_DIR}/pausemap.h
+    ${CMAKE_CURRENT_LIST_DIR}/pianomaniavelocity.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/pianomaniavelocity.h
     ${CMAKE_CURRENT_LIST_DIR}/pitchwheelrenderer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/pitchwheelrenderer.h
     ${CMAKE_CURRENT_LIST_DIR}/velocitymap.cpp
