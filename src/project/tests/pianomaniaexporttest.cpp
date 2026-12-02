@@ -55,6 +55,7 @@
 #include "engraving/dom/tie.h"
 #include "engraving/pm/pmlayout.h"
 #include "engraving/pm/pmprettify.h"
+#include "engraving/pm/pmstyle.h"
 #include "engraving/rw/compat/pianomaniaheldnotepitchcurvemigration.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "project/internal/pianomaniaexport.h"
@@ -637,6 +638,43 @@ TEST(Project_PianomaniaCoordinatedExportTest, LayoutAndPrettifyAreReflectedInCan
     EXPECT_FALSE(coordinatedMei.contains("<pgHead"));
     EXPECT_TRUE(coordinatedMei.contains("Pianomania Coordinated Export"))
         << "Removing the visual title frame must not remove score title metadata";
+}
+
+TEST(Project_PianomaniaCoordinatedExportTest, StaffScaleSetsTheCanonicalMeiStaffSpace)
+{
+    ScopedMScoreTestMode productionScoreSerialization(false);
+
+    const muse::String fixturePath = muse::String::fromUtf8(project_test_DATA_ROOT)
+                                     + u"/src/project/tests/data/pianomania-coordinated-export.mscx";
+    const muse::String staffScaleTag(mu::engraving::pm::STAFF_SCALE_TAG);
+    const auto exportWithStaffScale = [&](const muse::String& staffScale, const QTemporaryDir& directory) {
+        std::unique_ptr<mu::engraving::MasterScore> score(mu::engraving::ScoreRW::readScore(fixturePath, true));
+        EXPECT_NE(score, nullptr);
+        score->setMetaTag(staffScaleTag, staffScale);
+        score->startCmd(muse::TranslatableString::untranslatable("Pianomania staff scale export test"));
+        mu::engraving::pm::applyPianomaniaAutoLayout(score.get());
+        score->endCmd(false);
+        return mu::project::pianomania::exportPianomaniaBundle(
+            score.get(), muse::io::path_t(fixturePath),
+            muse::io::path_t(directory.filePath("song")),
+            muse::io::path_t(directory.filePath("song.mei")), false);
+    };
+
+    QTemporaryDir doubledDirectory;
+    ASSERT_TRUE(doubledDirectory.isValid());
+    const auto doubled = exportWithStaffScale(u"2", doubledDirectory);
+    ASSERT_TRUE(doubled.ret) << doubled.ret.toString();
+    const QByteArray doubledMei = readFile(doubledDirectory.filePath("song.mei"));
+    EXPECT_TRUE(doubledMei.contains("pm:spatium=\"0.140000\""));
+    EXPECT_TRUE(doubledMei.contains("upperLeftY=\"7.500\" lowerRightX=\"10.000\""))
+        << "A larger staff keeps the catalog page";
+
+    QTemporaryDir unsupportedDirectory;
+    ASSERT_TRUE(unsupportedDirectory.isValid());
+    const auto unsupported = exportWithStaffScale(u"3", unsupportedDirectory);
+    EXPECT_FALSE(unsupported.ret);
+    EXPECT_NE(unsupported.ret.text().find("Staff size '3'"), std::string::npos) << unsupported.ret.toString();
+    EXPECT_FALSE(QFileInfo::exists(unsupportedDirectory.filePath("song.mei")));
 }
 
 TEST(Project_PianomaniaCoordinatedExportTest, CanonicalPlaybackNormalizationIsExportScoped)

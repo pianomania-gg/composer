@@ -11,6 +11,7 @@ struct SongDetails {
     QString title;
     QList<SongCredit> credits;
     std::optional<int> difficultyRating;
+    int staffScale = 1;
 };
 inline constexpr auto DifficultyRatingTag = "pianomaniaDifficultyRating";
 inline constexpr auto SongDetailsVersionTag = "pianomaniaSongDetailsVersion";

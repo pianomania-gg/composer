@@ -72,6 +72,7 @@
 #include "engraving/editing/undo.h"
 #include "engraving/pm/pmlayout.h"
 #include "engraving/pm/pmprettify.h"
+#include "engraving/pm/pmstyle.h"
 #include "engraving/infrastructure/mscwriter.h"
 #include "engraving/rw/mscsaver.h"
 #include "engraving/types/types.h"
@@ -4677,4 +4678,67 @@ TEST_F(Engraving_PianomaniaPrettifyTests, staffCenteredHairpinTakesTheBandWithou
     }
     EXPECT_GT(stems, 8u);
     delete score;
+}
+
+TEST_F(Engraving_PianomaniaPrettifyTests, staffScaleTagNamesOnlySupportedMultiples)
+{
+    using mu::engraving::pm::parseStaffScale;
+    EXPECT_EQ(parseStaffScale(u""), std::optional<int>(1));
+    EXPECT_EQ(parseStaffScale(u"1"), std::optional<int>(1));
+    EXPECT_EQ(parseStaffScale(u"2"), std::optional<int>(2));
+    for (const char16_t* unsupported : { u"0", u"3", u"02", u"2.0", u" 2", u"double" }) {
+        EXPECT_FALSE(parseStaffScale(String(unsupported)).has_value()) << String(unsupported).toStdString();
+    }
+}
+
+TEST_F(Engraving_PianomaniaPrettifyTests, staffScaleKeepsItsStaffSpaceThroughAutoLayoutSaveAndLoad)
+{
+    using namespace mu::engraving::pm;
+    const double catalogSpatium = PmPageGeometry::spatiumLayoutUnits;
+    auto expectCatalogPage = [](const Score* score) {
+        EXPECT_DOUBLE_EQ(score->style().styleD(Sid::pageWidth), PmPageGeometry::pageWidthIn);
+        EXPECT_DOUBLE_EQ(score->style().styleD(Sid::pageHeight), PmPageGeometry::pageHeightIn);
+    };
+    auto firstChordRestWidth = [](const Score* score) {
+        const Segment* segment = score->firstMeasure() ? score->firstMeasure()->first(SegmentType::ChordRest) : nullptr;
+        const EngravingItem* item = segment ? segment->element(0) : nullptr;
+        return item ? item->width() : 0.0;
+    };
+
+    MasterScore* catalog = ScoreRW::readScore(u"pianomania_prettify_data/tempo-indicators.mscx");
+    ASSERT_TRUE(catalog);
+    applyPianomaniaAutoLayout(catalog);
+    EXPECT_DOUBLE_EQ(catalog->style().spatium(), catalogSpatium);
+    expectCatalogPage(catalog);
+
+    MasterScore* doubled = ScoreRW::readScore(u"pianomania_prettify_data/tempo-indicators.mscx");
+    ASSERT_TRUE(doubled);
+    doubled->setMetaTag(String(STAFF_SCALE_TAG), u"2");
+    applyPianomaniaAutoLayout(doubled);
+    EXPECT_DOUBLE_EQ(doubled->style().spatium(), 2.0 * catalogSpatium);
+    expectCatalogPage(doubled);
+    ASSERT_GT(firstChordRestWidth(catalog), 0.0);
+    EXPECT_NEAR(firstChordRestWidth(doubled) / firstChordRestWidth(catalog), 2.0, 0.01);
+
+    const std::string savedFileName = testing::TempDir() + "staff-scale-roundtrip.mscx";
+    const String savedPath = String::fromUtf8(savedFileName);
+    ASSERT_TRUE(ScoreRW::saveScore(doubled, savedPath));
+    MasterScore* reloaded = ScoreRW::readScore(savedPath, true);
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(reloaded->metaTag(String(STAFF_SCALE_TAG)), u"2");
+    EXPECT_FALSE(enforcePianomaniaStyle(reloaded));
+    EXPECT_DOUBLE_EQ(reloaded->style().spatium(), 2.0 * catalogSpatium);
+
+    reloaded->setMetaTag(String(STAFF_SCALE_TAG), u"3");
+    EXPECT_FALSE(enforcePianomaniaStyle(reloaded));
+    EXPECT_DOUBLE_EQ(reloaded->style().spatium(), 2.0 * catalogSpatium);
+
+    reloaded->metaTags().erase(String(STAFF_SCALE_TAG));
+    EXPECT_TRUE(enforcePianomaniaStyle(reloaded));
+    EXPECT_DOUBLE_EQ(reloaded->style().spatium(), catalogSpatium);
+
+    delete reloaded;
+    std::remove(savedFileName.c_str());
+    delete doubled;
+    delete catalog;
 }

@@ -49,6 +49,20 @@ private slots:
         const auto unset = chooseSongDetails(nullptr, {"Study", {}, 235});
         QVERIFY(!unset->difficultyRating.has_value());
     }
+    void staffSizeKeepsOrChangesTheScoreMultiple() {
+        QTimer::singleShot(0, [] { auto* dialog = QApplication::activeModalWidget();
+            QCOMPARE(dialog->findChild<QComboBox*>("songDetailsStaffSize")->currentData().toInt(), 2);
+            dialog->findChild<QPushButton*>("applySongDetails")->click(); });
+        SongDetails doubled {"Study", {}, {}};
+        doubled.staffScale = 2;
+        QCOMPARE(chooseSongDetails(nullptr, doubled)->staffScale, 2);
+        QTimer::singleShot(0, [] { auto* dialog = QApplication::activeModalWidget();
+            auto* staffSize = dialog->findChild<QComboBox*>("songDetailsStaffSize");
+            QCOMPARE(staffSize->currentData().toInt(), 1);
+            staffSize->setCurrentIndex(staffSize->findData(2));
+            dialog->findChild<QPushButton*>("applySongDetails")->click(); });
+        QCOMPARE(chooseSongDetails(nullptr, {"Study", {}, {}})->staffScale, 2);
+    }
     void validationAndCancelPreserveInput() {
         const SongDetails original {"Study", {{"composer", "Composer"}}, 165};
         QTimer::singleShot(0, [] { auto* dialog = QApplication::activeModalWidget();

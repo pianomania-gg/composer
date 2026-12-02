@@ -268,6 +268,18 @@ std::optional<SongDetails> chooseSongDetails(QWidget* parent, const SongDetails&
     drLayout->addWidget(number);
     drLayout->addWidget(slider, 1);
     form->addWidget(drControls);
+    form->addSpacing(10);
+    auto* staffSizeLabel = new QLabel(QDialog::tr("Staff size"), &dialog);
+    auto* staffSize = new QComboBox(&dialog);
+    staffSize->setObjectName("songDetailsStaffSize");
+    staffSize->setAccessibleName(staffSizeLabel->text());
+    staffSize->addItem(QStringLiteral("1×"), 1);
+    staffSize->addItem(QStringLiteral("2×"), 2);
+    staffSize->setCurrentIndex(qMax(0, staffSize->findData(details.staffScale)));
+    staffSize->setFixedWidth(112);
+    staffSizeLabel->setBuddy(staffSize);
+    form->addWidget(staffSizeLabel);
+    form->addWidget(staffSize);
     form->addStretch();
     QObject::connect(number, &QSpinBox::valueChanged, slider, &QSlider::setValue);
     QObject::connect(slider, &QSlider::valueChanged, number, &QSpinBox::setValue);
@@ -320,6 +332,7 @@ std::optional<SongDetails> chooseSongDetails(QWidget* parent, const SongDetails&
         result.title = title->text().trimmed();
         for (const auto& row : rows) result.credits.append({row.role->currentData().toString(), row.name->text().trimmed()});
         if (enabled->isChecked()) result.difficultyRating = number->value();
+        result.staffScale = staffSize->currentData().toInt();
         return result;
     };
     auto update = [&] {
