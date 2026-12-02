@@ -55,6 +55,7 @@
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/score.h"
+#include "engraving/pm/pmstyle.h"
 #include "engraving/infrastructure/mscio.h"
 #include "engraving/engravingerrors.h"
 
@@ -1107,6 +1108,10 @@ bool ProjectActionsController::editComposerSongDetails()
         const int rating = meta.additionalTags.value(composer::DifficultyRatingTag).toString().toInt(&valid);
         if (valid && rating >= 0 && rating <= 999) details.difficultyRating = rating;
     }
+    const QString staffScaleTag = QString::fromUtf16(mu::engraving::pm::STAFF_SCALE_TAG);
+    const std::optional<int> savedStaffScale
+        = mu::engraving::pm::parseStaffScale(muse::String::fromQString(meta.additionalTags.value(staffScaleTag).toString()));
+    details.staffScale = savedStaffScale.value_or(mu::engraving::pm::CATALOG_STAFF_SCALE);
     const auto selected = composer::chooseSongDetails(QApplication::activeWindow(), details);
     if (!selected) return false;
     meta.title = selected->title;
@@ -1119,6 +1124,19 @@ bool ProjectActionsController::editComposerSongDetails()
     meta.additionalTags[composer::SongDetailsVersionTag] = "1";
     if (selected->difficultyRating) meta.additionalTags[composer::DifficultyRatingTag] = QString::number(*selected->difficultyRating);
     else meta.additionalTags.remove(composer::DifficultyRatingTag);
+    if (selected->staffScale == mu::engraving::pm::CATALOG_STAFF_SCALE) meta.additionalTags.remove(staffScaleTag);
+    else meta.additionalTags[staffScaleTag] = QString::number(selected->staffScale);
+    if (savedStaffScale == selected->staffScale) {
+        project->setMetaInfo(meta, true);
+        return true;
+    }
+
+    // A new staff size re-engraves the score at its staff space. The style
+    // change opens the undo step; setMetaInfo's tag change joins that open step
+    // and commits it, so one undo restores both the size and the tag.
+    const auto masterNotation = project->masterNotation();
+    masterNotation->notation()->undoStack()->prepareChanges(TranslatableString("undoableAction", "Edit song details"));
+    masterNotation->masterScore()->undoChangeStyleValues(mu::engraving::pm::pianomaniaStyleValues(selected->staffScale));
     project->setMetaInfo(meta, true);
     return true;
 }

@@ -13,6 +13,8 @@
 #include "../editing/editsystemlocks.h"
 #include "../types/dimension.h"
 
+#include "log.h"
+
 using namespace mu::engraving;
 using namespace mu::engraving::pm;
 
@@ -45,7 +47,37 @@ bool enforceStyleValue(Score* score, Sid sid, const PropertyValue& value)
 
 }
 
-std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues()
+std::optional<int> mu::engraving::pm::parseStaffScale(const muse::String& value)
+{
+    if (value.isEmpty()) {
+        return CATALOG_STAFF_SCALE;
+    }
+
+    bool valid = false;
+    const int scale = value.toInt(&valid);
+    if (!valid || value != muse::String::number(scale)) {
+        return std::nullopt;
+    }
+
+    for (const int allowed : STAFF_SCALES) {
+        if (scale == allowed) {
+            return scale;
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::optional<int> mu::engraving::pm::staffScale(const Score* score)
+{
+    if (!score) {
+        return std::nullopt;
+    }
+
+    return parseStaffScale(score->metaTag(String(STAFF_SCALE_TAG)));
+}
+
+std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues(int staffScale)
 {
     const double printableWidth = PmPageGeometry::pageWidthIn - (2.0 * PmPageGeometry::pageMarginIn);
 
@@ -61,7 +93,7 @@ std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues(
         { Sid::pageOddBottomMargin, PmPageGeometry::pageMarginIn },
         { Sid::pageTwosided, false },
 
-        { Sid::spatium, PmPageGeometry::spatiumLayoutUnits },
+        { Sid::spatium, PmPageGeometry::spatiumLayoutUnits * staffScale },
         { Sid::showHeader, false },
         { Sid::showFooter, false },
         { Sid::hideInstrumentNameIfOneInstrument, true },
@@ -117,6 +149,23 @@ std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues(
     };
 }
 
+namespace {
+// The Pianomania style for the score's own staff scale. A score whose tag
+// names no supported scale keeps its staff space; the coordinated export
+// refuses it, so it never reaches the catalog.
+std::unordered_map<Sid, PropertyValue> scoreStyleValues(const Score* score)
+{
+    const std::optional<int> scale = pm::staffScale(score);
+    std::unordered_map<Sid, PropertyValue> values = pm::pianomaniaStyleValues(scale.value_or(pm::CATALOG_STAFF_SCALE));
+    if (!scale) {
+        LOGE() << "Unsupported " << String(pm::STAFF_SCALE_TAG) << " '" << score->metaTag(String(pm::STAFF_SCALE_TAG))
+               << "'; the staff space is left as saved";
+        values.erase(Sid::spatium);
+    }
+    return values;
+}
+}
+
 bool mu::engraving::pm::enforcePianomaniaStyle(Score* score)
 {
     if (!score) {
@@ -124,7 +173,7 @@ bool mu::engraving::pm::enforcePianomaniaStyle(Score* score)
     }
 
     bool changed = false;
-    for (const auto& [sid, value] : pianomaniaStyleValues()) {
+    for (const auto& [sid, value] : scoreStyleValues(score)) {
         changed = enforceStyleValue(score, sid, value) || changed;
     }
 
@@ -141,7 +190,7 @@ void mu::engraving::pm::applyPianomaniaStyle(Score* score)
         return;
     }
 
-    score->undoChangeStyleValues(pianomaniaStyleValues());
+    score->undoChangeStyleValues(scoreStyleValues(score));
 }
 
 void mu::engraving::pm::stripHeaderFramesAndFooters(Score* score)

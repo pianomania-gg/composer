@@ -1627,6 +1627,13 @@ muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBu
         return rv;
     }
 
+    if (!mu::engraving::pm::staffScale(score)) {
+        rv.ret = muse::make_ret(muse::Ret::Code::UnknownError,
+                                "Staff size '" + score->metaTag(muse::String(mu::engraving::pm::STAFF_SCALE_TAG)).toStdString()
+                                + "' is not a Pianomania staff size");
+        return rv;
+    }
+
     rv.val.source = QFileInfo(sourcePath.toQString()).fileName().toStdString();
     rv.val.basePath = basePath;
     rv.val.meiPath = meiPath;
