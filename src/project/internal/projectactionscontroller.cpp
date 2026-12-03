@@ -1253,14 +1253,21 @@ void ProjectActionsController::exportComposer()
         }
         QMessageBox saved(QMessageBox::Information, "Pianomania Composer",
                           "Your Pianomania file was exported successfully.", QMessageBox::Ok, parent);
-        saved.setInformativeText("Saved to:\n" + QDir::toNativeSeparators(destination)
-                                 + "\n\nIn Pianomania, open Profile → Composer → Import Music and choose this file.");
+#ifdef Q_OS_MACOS
+        // The game imports the song and opens it in Song Select, so the player never browses for the file.
+        const bool gameOpensSong = composer::pianomaniaGameCanOpenSong(destination);
+#else
+        const bool gameOpensSong = false;
+#endif
+        const QString savedTo = "Saved to:\n" + QDir::toNativeSeparators(destination);
+        saved.setInformativeText(gameOpensSong
+                                 ? savedTo
+                                 : savedTo + "\n\nIn Pianomania, open Profile → Composer → Import Music and choose this file.");
         saved.setTextFormat(Qt::PlainText);
 #ifdef Q_OS_MACOS
         auto* reveal = saved.addButton(QMessageBox::tr("Reveal in Finder"), QMessageBox::ActionRole);
-        // The game imports the song and opens it in Song Select, so the player never browses for the file.
         QPushButton* openInGame = nullptr;
-        if (composer::pianomaniaGameCanOpenSong(destination)) {
+        if (gameOpensSong) {
             openInGame = saved.addButton(QMessageBox::tr("Open in Pianomania"), QMessageBox::AcceptRole);
             saved.setDefaultButton(openInGame);
         }
