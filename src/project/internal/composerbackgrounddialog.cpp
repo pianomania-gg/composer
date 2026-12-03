@@ -244,7 +244,7 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         }
     });
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
-        QFileDialog picker(&dialog, "Choose save location…", destination->text(), "Pianomania (*.pm)");
+        QFileDialog picker(&dialog, "Choose save location…", destination->text(), "Pianomania file (*.pm)");
         picker.setAcceptMode(QFileDialog::AcceptSave);
         picker.setDefaultSuffix("pm");
         // Confirm at Export, including when the prefilled destination already exists.
@@ -278,7 +278,7 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         if (path.isEmpty()) return;
         // Let the native save dialog own overwrite wording and confirmation.
         if (QFileInfo::exists(path)) {
-            QFileDialog confirm(&dialog, "Choose save location…", path, "Pianomania (*.pm)");
+            QFileDialog confirm(&dialog, "Choose save location…", path, "Pianomania file (*.pm)");
             confirm.setAcceptMode(QFileDialog::AcceptSave);
             confirm.setDefaultSuffix("pm");
             if (confirm.exec() != QDialog::Accepted) return;

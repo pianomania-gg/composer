@@ -85,15 +85,6 @@ PreferencesPage {
             navigation.order: root.navigationOrderStart + 3
         }
 
-        SeparatorLine { }
-
-        WelcomeDialogSection {
-            model: preferencesModel
-
-            navigation.section: root.navigationSection
-            navigation.order: root.navigationOrderStart + 4
-        }
-
         /*
          * TODO: https://github.com/musescore/MuseScore/issues/9807
         KeyboardLayoutsSection {

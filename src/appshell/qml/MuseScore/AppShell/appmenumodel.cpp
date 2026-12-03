@@ -148,8 +148,8 @@ void AppMenuModel::setupConnections()
     auto updateComposerAccount = [this]() {
         auto state = composer::accountState();
         auto title = !state->error().isEmpty() ? TranslatableString("action", "Pianomania account unavailable…")
-            : state->signedIn() ? TranslatableString("action", "Pianomania account (signed in)…")
-                               : TranslatableString("action", "Sign in to Pianomania…");
+            : state->signedIn() ? TranslatableString("action", "Pianomania account (logged in)…")
+                               : TranslatableString("action", "Log in to Pianomania…");
         for (auto item : findItems(ActionCode("composer-account"))) item->setTitle(title);
     };
     connect(composer::accountState(), &composer::AccountState::changed, this, updateComposerAccount);
