@@ -461,6 +461,9 @@ public:
     void setPianomaniaShakeNote(bool val) { m_pianomaniaShakeNote = val; }
     bool pianomaniaShakeNote() const { return m_pianomaniaShakeNote; }
     void assignPianomaniaHandFromStaff();
+    // The hand a note or rest on this staff is played with: the lowest staff of a part is the left hand's, and every
+    // other staff, including a part's only staff (a melody), is the right hand's.
+    static PianomaniaHand pianomaniaHandForStaff(const Staff* staff);
 
     bool isGrace() const;
 

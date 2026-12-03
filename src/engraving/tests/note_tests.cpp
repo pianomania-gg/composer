@@ -36,7 +36,9 @@
 #include "engraving/dom/mscore.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/pitchspelling.h"
+#include "engraving/dom/part.h"
 #include "engraving/dom/segment.h"
+#include "engraving/dom/staff.h"
 #include "engraving/dom/tremolosinglechord.h"
 
 #include "utils/scorerw.h"
@@ -850,6 +852,29 @@ TEST_F(Engraving_NoteTests, PianomaniaShakeNoteTogglesCompleteTieChain)
     EXPECT_TRUE(std::none_of(tieChain.cbegin(), tieChain.cend(), [](const Note* note) {
         return note->pianomaniaShakeNote();
     }));
+}
+
+TEST_F(Engraving_NoteTests, PianomaniaHandIsRightOnAPartsOnlyStaff)
+{
+    // A one-staff melody part, as a lead sheet, karaoke track or solo instrument imports.
+    MasterScore* score = ScoreRW::readScore(NOTE_DATA_DIR + u"tpc-transpose.mscx");
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->staff(0)->part()->nstaves(), 1u);
+    EXPECT_EQ(Note::pianomaniaHandForStaff(score->staff(0)), Note::PianomaniaHand::Right);
+
+    size_t notes = 0;
+    for (Segment* segment = score->firstSegment(SegmentType::ChordRest); segment; segment = segment->next1(SegmentType::ChordRest)) {
+        EngravingItem* element = segment->element(0);
+        if (!element || !element->isChord()) {
+            continue;
+        }
+        for (Note* note : toChord(element)->notes()) {
+            EXPECT_EQ(note->pianomaniaHand(), Note::PianomaniaHand::Right);
+            ++notes;
+        }
+    }
+    EXPECT_GT(notes, 0u);
+    delete score;
 }
 
 TEST_F(Engraving_NoteTests, PianomaniaHandFollowsDestinationStaffForPasteAndAddedOctave)
