@@ -15,6 +15,7 @@
 #include "engraving/dom/arpeggio.h"
 #include "engraving/dom/articulation.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/instrument.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/part.h"
@@ -150,9 +151,13 @@ struct XmlItem {
     QString name;
     QString namespaceUri;
     QString text;
+    // All text inside the element, children included, as the game reads a repeat mark's words.
+    QString innerText;
     QJsonObject attributes;
     QJsonObject location;
     int parent = -1;
+    // For a measure: the number Composer shows for it, offsets included.
+    QString displayedNumber;
 };
 // Match the placed single-segment display contract; stage acceptance stays unverified.
 QString glissandoDisplayOmission(const QList<XmlItem>& items, int index,
@@ -481,6 +486,137 @@ QString pianoSymbolVisualIssue(const XmlItem& item, const QJsonObject& capabilit
         return "piano_symbol_geometry_unrecognized";
     return {};
 }
+
+// The 88 piano keys the game resolves every played note to.
+constexpr int PIANO_LOWEST_PITCH = 21;  // A0
+constexpr int PIANO_HIGHEST_PITCH = 108;  // C8
+// An item's location, placed in the measure that follows it when it stands before any measure (a clef or staff in
+// the score's opening staff definitions).
+QJsonObject locationInMeasure(const QList<XmlItem>& items, int index)
+{
+    QJsonObject location = items[index].location;
+    if (location.contains("measureId")) return location;
+    for (int next = index + 1; next < items.size(); ++next) {
+        if (items[next].name != "measure") continue;
+        location["measureId"] = items[next].attributes["{http://www.w3.org/XML/1998/namespace}id"];
+        location["displayedMeasureNumber"] = items[next].displayedNumber;
+        break;
+    }
+    return location;
+}
+
+// The clefs the game places on a staff (its ClefDefinition.Parse): G on line 2 (8 or 15 above or below) or line 1,
+// F on line 4 (8 or 15 above or below), 3 or 5, and C on lines 1 to 5 (8 or 15 above or below).
+bool gameReadsClef(const QJsonObject& attributes)
+{
+    const QString shape = attributes["shape"].toString().trimmed().toUpper();
+    bool lineValid = false;
+    const int line = attributes["line"].toString().trimmed().toInt(&lineValid);
+    if (!lineValid) return false;
+    const QString dis = attributes["dis"].toString().trimmed();
+    const QString place = attributes["dis.place"].toString().trimmed().toLower();
+    int displacement = 0;
+    if (dis.isEmpty()) {
+        if (!place.isEmpty()) return false;
+    } else {
+        const int octaves = dis == "8" ? 1 : dis == "15" ? 2 : 0;
+        if (octaves == 0 || (place != "above" && place != "below")) return false;
+        displacement = place == "above" ? octaves : -octaves;
+    }
+    if (shape == "G") return line == 2 || (line == 1 && displacement == 0);
+    if (shape == "F") return line == 4 || (displacement == 0 && (line == 3 || line == 5));
+    return shape == "C" && line >= 1 && line <= 5;
+}
+
+enum class JumpMark { None, Fine, Segno, Coda, ToCoda, DaCapo, DaCapoAlFine, DaCapoAlCoda, DalSegno, DalSegnoAlFine, DalSegnoAlCoda };
+
+QString lettersAndDigits(const QString& value)
+{
+    QString result;
+    for (QChar character : value) if (character.isLetterOrNumber()) result += character.toLower();
+    return result;
+}
+
+// A <repeatMark> as the game's MeiRepeatTraversal names it, from its function, its Composer type and its words.
+JumpMark jumpMark(const XmlItem& mark)
+{
+    const QString function = lettersAndDigits(mark.attributes["func"].toString());
+    const QString type = lettersAndDigits(mark.attributes["type"].toString());
+    const QString words = lettersAndDigits(mark.innerText);
+    if (function == "fine" || words == "fine") return JumpMark::Fine;
+    const bool toCoda = type.contains("markertocoda") || words.startsWith("tocoda");
+    if (function == "coda" || words == "coda" || toCoda) return toCoda ? JumpMark::ToCoda : JumpMark::Coda;
+    if (function == "segno" || words == "segno") return JumpMark::Segno;
+    const bool alFine = type.contains("alfine") || words.contains("alfine");
+    const bool alCoda = type.contains("alcoda") || words.contains("alcoda");
+    if (function == "dacapo" || type.contains("jumpdc") || words.contains("dacapo") || words.startsWith("dc"))
+        return alFine ? JumpMark::DaCapoAlFine : alCoda ? JumpMark::DaCapoAlCoda : JumpMark::DaCapo;
+    if (function == "dalsegno" || type.contains("jumpds") || words.contains("dalsegno") || words.startsWith("ds"))
+        return alFine ? JumpMark::DalSegnoAlFine : alCoda ? JumpMark::DalSegnoAlCoda : JumpMark::DalSegno;
+    return JumpMark::None;
+}
+
+QString jumpName(JumpMark mark)
+{
+    switch (mark) {
+    case JumpMark::DaCapo: return "D.C.";
+    case JumpMark::DaCapoAlFine: return "D.C. al Fine";
+    case JumpMark::DaCapoAlCoda: return "D.C. al Coda";
+    case JumpMark::DalSegno: return "D.S.";
+    case JumpMark::DalSegnoAlFine: return "D.S. al Fine";
+    case JumpMark::DalSegnoAlCoda: return "D.S. al Coda";
+    default: return {};
+    }
+}
+
+// Every D.C. or D.S. the game would refuse (its PracticeRepeatStructure): a D.S. needs a segno in an earlier measure;
+// "al Fine" needs a Fine from where it returns to up to its own measure; "al Coda" needs a To Coda there and a Coda
+// after it.
+void addUnfinishedJumps(QJsonObject& report, const QList<XmlItem>& items)
+{
+    QList<int> measures;
+    QHash<int, int> measureOrdinal;
+    for (int index = 0; index < items.size(); ++index) {
+        if (items[index].name != "measure") continue;
+        measureOrdinal.insert(index, int(measures.size()));
+        measures.append(index);
+    }
+    QList<QList<std::pair<JumpMark, int>>> marks(measures.size());
+    for (int index = 0; index < items.size(); ++index) {
+        const XmlItem& item = items[index];
+        if (item.name != "repeatMark" || !measureOrdinal.contains(item.parent)) continue;
+        const JumpMark mark = jumpMark(item);
+        if (mark != JumpMark::None) marks[measureOrdinal.value(item.parent)].append({ mark, index });
+    }
+    const auto measureWith = [&marks](JumpMark wanted, int first, int last, bool fromEnd) {
+        first = std::max(first, 0);
+        last = std::min(last, int(marks.size()) - 1);
+        for (int step = 0; step <= last - first; ++step) {
+            const int ordinal = fromEnd ? last - step : first + step;
+            for (const auto& [mark, index] : marks[ordinal]) if (mark == wanted) return ordinal;
+        }
+        return -1;
+    };
+    for (int ordinal = 0; ordinal < marks.size(); ++ordinal) {
+        for (const auto& [mark, index] : marks[ordinal]) {
+            const QString name = jumpName(mark);
+            if (name.isEmpty()) continue;
+            const bool dalSegno = mark == JumpMark::DalSegno || mark == JumpMark::DalSegnoAlFine || mark == JumpMark::DalSegnoAlCoda;
+            const int target = dalSegno ? measureWith(JumpMark::Segno, 0, ordinal - 1, true) : 0;
+            QString missing;
+            if (target < 0) missing = "segno";
+            else if ((mark == JumpMark::DaCapoAlFine || mark == JumpMark::DalSegnoAlFine) && measureWith(JumpMark::Fine, target, ordinal, false) < 0)
+                missing = "fine";
+            else if (mark == JumpMark::DaCapoAlCoda || mark == JumpMark::DalSegnoAlCoda) {
+                if (measureWith(JumpMark::ToCoda, target, ordinal, false) < 0) missing = "to-coda";
+                else if (measureWith(JumpMark::Coda, ordinal + 1, int(marks.size()) - 1, false) < 0) missing = "coda";
+            }
+            if (missing.isEmpty()) continue;
+            addFinding(report, "repeat-navigation", name + "|" + missing, "Unfinished D.C. and D.S. jumps", "ambiguous_traversal",
+                       items[index].location, "traversal", "mei_item", true, "", {"structure", "playback", "input", "scoring"});
+        }
+    }
+}
 }
 
 QByteArray mu::project::notationcompatibility::canonicalJson(const QJsonObject& object)
@@ -539,6 +675,17 @@ SourceInventory mu::project::notationcompatibility::inventoryScore(mu::engraving
             {"anchorIds", QJsonArray()}, {"attributes", attributes}
         };
         content.append(location);
+        if (item->isNote()) {
+            const Note* note = toNote(item);
+            const Staff* staff = note->staff();
+            // The game resolves every written note to one of the 88 keys and refuses a score with any other.
+            if (note->visible() && staff && staff->show() && staff->part()->show()
+                && (note->ppitch() < PIANO_LOWEST_PITCH || note->ppitch() > PIANO_HIGHEST_PITCH)) {
+                addFinding(inventory.report, "piano-range", "outside-a0-c8", "Notes outside A0–C8",
+                           "invalid_note_identity_pitch_timing", location, "parse", "source_item", true, "",
+                           {"structure", "playback", "input", "scoring"});
+            }
+        }
         if (!item->visible()) {
             addFinding(inventory.report, "source-visibility", "hidden", "Source visibility fidelity",
                        "source_visibility_requires_correspondence", location, "export", "source_item", false, "unverified", {});
@@ -612,6 +759,31 @@ SourceInventory mu::project::notationcompatibility::inventoryScore(mu::engraving
     // Note-anchored spanners do not visit their physical owner through scanElements.
     for (const auto& entry : score->spanner()) collectGlissando(entry.second);
     for (Spanner* glissando : authoredGlissandi) visit(glissando);
+    // The MEI keeps a transposing instrument's written notes, which the game plays as piano pitches, while the MIDI
+    // sounds them where the instrument does.
+    for (const Part* part : score->parts()) {
+        if (!part->show()) continue;
+        for (const auto& [tick, instrument] : part->instruments()) {
+            if (!instrument || instrument->transpose().isZero()) continue;
+            // The part's own instrument is listed before the first tick.
+            const Fraction start = Fraction::fromTicks(std::max(tick, 0));
+            const Measure* measure = score->tick2measure(start);
+            // The name the Instruments panel shows, or the instrument's own when the part is unnamed.
+            const QString partName = part->partName().toQString();
+            const QString name = partName.isEmpty() ? part->instrumentName(start).toQString() : partName;
+            QJsonObject location {
+                {"itemIdentity", "source-instrument:" + part->id().toQString() + ":" + QString::number(tick)},
+                {"measureId", itemIdentity(measure)},
+                {"displayedMeasureNumber", measure ? QString::number(measure->no() + 1) : QString()},
+                {"anchorIds", QJsonArray()},
+                {"attributes", QJsonObject {{"instrument", name},
+                                            {"transposeChromatic", QString::number(int(instrument->transpose().chromatic))}}}
+            };
+            addFinding(inventory.report, "transposing-instrument", name, "Transposing instruments",
+                       "transposed_written_pitch", location, "export", "source_item", true, "",
+                       {"structure", "playback", "input", "scoring"});
+        }
+    }
     int shown = 0;
     for (Staff* staff : score->staves()) if (staff->show() && staff->part()->show()) ++shown;
     if (shown > 2) {
@@ -664,6 +836,7 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
     QList<XmlItem> items;
     QList<int> stack;
     QHash<QString, int> byId;
+    int lastMeasureNumber = 0;
     QXmlStreamReader reader(mei);
     while (!reader.atEnd()) {
         reader.readNext();
@@ -675,13 +848,20 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
                     : "{" + attribute.namespaceUri().toString() + "}" + attribute.name().toString();
                 item.attributes[key] = attribute.value().toString();
             }
+            if (item.name == "measure") {
+                // Composer writes no @n on an irregular measure (a pickup). It shows the number after the previous one.
+                bool numbered = false;
+                const int number = item.attributes["n"].toString().toInt(&numbered);
+                lastMeasureNumber = numbered ? number : lastMeasureNumber + 1;
+                item.displayedNumber = QString::number(lastMeasureNumber);
+            }
             QString id = item.attributes["{http://www.w3.org/XML/1998/namespace}id"].toString();
             item.location = {{"itemIdentity", id.isEmpty() ? "mei:" + QString::number(items.size()) : id},
                              {"inventoryOrdinal", int(items.size())}, {"anchorIds", QJsonArray()}, {"attributes", item.attributes}};
             for (int ancestor = item.parent; ancestor >= 0; ancestor = items[ancestor].parent) {
                 if (items[ancestor].name == "measure") {
                     item.location["measureId"] = items[ancestor].attributes["{http://www.w3.org/XML/1998/namespace}id"];
-                    item.location["displayedMeasureNumber"] = items[ancestor].attributes["n"];
+                    item.location["displayedMeasureNumber"] = items[ancestor].displayedNumber;
                 }
                 if (items[ancestor].name == "staff") item.location["staffId"] = items[ancestor].attributes["n"];
                 if (items[ancestor].name == "layer") item.location["voice"] = items[ancestor].attributes["n"];
@@ -696,7 +876,11 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
                 byId[id] = items.size();
             }
             items.append(item); stack.append(items.size() - 1);
-        } else if (reader.isCharacters() && !stack.isEmpty()) items[stack.last()].text += reader.text().toString();
+        } else if (reader.isCharacters() && !stack.isEmpty()) {
+            const QString text = reader.text().toString();
+            items[stack.last()].text += text;
+            for (int open : stack) items[open].innerText += text;
+        }
         else if (reader.isEndElement() && !stack.isEmpty()) stack.removeLast();
     }
     if (reader.hasError()) {
@@ -733,6 +917,10 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
         }
         if ((item.name == "staffDef" || item.name == "staff") && !values(capabilities["topology"].toObject()["currentRuntimeStaffIds"].toArray()).contains(item.attributes["n"].toString())) {
             addFinding(report, "piano-staff-topology", item.attributes["n"].toString(), "Unsupported piano staff topology", "unsupported_staff_identity", item.location, "parse", "mei_item", true, "", {"structure", "playback", "input", "scoring"});
+        }
+        if (item.name == "clef" && !gameReadsClef(item.attributes)) {
+            addFinding(report, "clef", item.attributes["shape"].toString(), "Unsupported clefs", "unsupported_clef",
+                       locationInMeasure(items, index), "parse", "mei_item", true, "", {"structure", "playback", "input", "scoring"});
         }
         if (item.name == "tie") {
             QString start = item.attributes["startid"].toString(); if (start.startsWith('#')) start.remove(0, 1);
@@ -793,6 +981,30 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
             }
         }
     }
+    addUnfinishedJumps(report, items);
+    QSet<QString> tiedNotes;
+    QStringList staffNumbers;
+    int firstStaffDefinition = -1;
+    for (int index = 0; index < items.size(); ++index) {
+        if (items[index].name == "tie") tiedNotes.insert(items[index].attributes["startid"].toString().remove('#'));
+        if (items[index].name == "staffDef") {
+            staffNumbers.append(items[index].attributes["n"].toString());
+            if (firstStaffDefinition < 0) firstStaffDefinition = index;
+        }
+    }
+    // A trill on a note that ties on plays across the tie in the MIDI, where the game finds no written note to bind.
+    for (int index = 0; index < items.size(); ++index) {
+        const XmlItem& item = items[index];
+        if (item.name == "trill" && tiedNotes.contains(item.attributes["startid"].toString().remove('#'))) {
+            addFinding(report, "ornament-trill-tie", "trill", "Trills over ties", "unbound_ordinary_midi_occurrence",
+                       item.location, "playback", "mei_item", true, "", {"structure", "playback", "input", "scoring"});
+        }
+    }
+    // The game numbers the piano's staves from its top staff, so the exported score must keep staff 1.
+    if (firstStaffDefinition >= 0 && !staffNumbers.contains("1")) {
+        addFinding(report, "piano-staff-topology", "top-staff-hidden", "Hidden top staff", "unsupported_staff_identity",
+                   items[firstStaffDefinition].location, "parse", "mei_item", true, "", {"structure", "playback", "input", "scoring"});
+    }
     for (const QJsonValue& value : source.items) {
         auto item = value.toObject(); auto location = item["location"].toObject();
         if (!item["expectedExport"].toBool()) continue;
@@ -808,10 +1020,10 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
             addFinding(report, "arpeggio", item["variant"].toString(), "Rolled-chord correspondence", "source_variant_correspondence_unverified", location, "export", "source_item", false, "unverified", {});
         }
     }
-    // Source property reviews remain uncertain until their exact export policy is verified.
+    // Source property reviews remain uncertain until their exact export policy is verified. Source refusals stand.
     for (const QJsonValue& value : source.report["findings"].toArray()) {
         auto row = value.toObject();
-        if (row["observedBehavior"] == "unverified") {
+        if (row["observedBehavior"] == "unverified" || row["severity"] == "fatal") {
             QJsonArray locations, examples;
             for (const QJsonValue& value : row["locations"].toArray()) {
                 auto location = publicSourceLocation(value.toObject());
@@ -847,7 +1059,19 @@ QString mu::project::notationcompatibility::fatalSummary(const QJsonObject& repo
     QStringList problems;
     for (const QJsonValue& value : report["findings"].toArray()) {
         auto row = value.toObject();
-        if (row["severity"] == "fatal") problems.append(row["humanName"].toString() + ": " + QString::number(row["count"].toInt()));
+        if (row["severity"] != "fatal") continue;
+        QSet<int> measures;
+        for (const QJsonValue& location : row["locations"].toArray()) {
+            bool valid = false;
+            const int measure = location.toObject()["displayedMeasureNumber"].toString().toInt(&valid);
+            if (valid && measure > 0) measures.insert(measure);
+        }
+        QList<int> ordered = measures.values();
+        std::sort(ordered.begin(), ordered.end());
+        QStringList bars;
+        for (int measure : ordered) bars.append(QString::number(measure));
+        problems.append(row["humanName"].toString() + ": " + QString::number(row["count"].toInt())
+                        + (bars.isEmpty() ? QString() : " (measure " + bars.join(", ") + ")"));
     }
     return "Score compatibility admission rejected: " + problems.join("; ");
 }
@@ -1056,6 +1280,24 @@ bool lossCoversProduct(const QJsonObject& report, const QJsonObject& row, const 
     return hasRelevantUse;
 }
 
+// " in bar 3", " in bars 3 and 7" or " in bars 3, 7 and 12" for a finding's measures, or empty when it has none.
+QString inBars(const QJsonObject& row)
+{
+    QList<int> bars;
+    for (const QJsonValue& entry : row["locations"].toArray()) {
+        bool valid = false;
+        const int bar = entry.toObject()["displayedMeasureNumber"].toString().toInt(&valid);
+        if (valid && bar > 0 && !bars.contains(bar)) bars.append(bar);
+    }
+    std::sort(bars.begin(), bars.end());
+    if (bars.isEmpty()) return QString();
+    if (bars.size() == 1) return QString(" in bar %1").arg(bars.first());
+    QStringList numbers;
+    for (int bar : bars) numbers.append(QString::number(bar));
+    const QString last = numbers.takeLast();
+    return QString(" in bars %1 and %2").arg(numbers.join(", "), last);
+}
+
 MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
 {
     MusicianIssue issue;
@@ -1065,7 +1307,34 @@ MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
     const QString feature = row["featureId"].toString();
     if (issue.fatal) {
         issue.consequence = reason;
-        if (reason == "malformed_xml") {
+        const QString variant = row["variant"].toString();
+        // Each sentence stands alone: the cause, where it is, then the fix.
+        const QString where = inBars(row);
+        if (feature == "piano-range") {
+            issue.title = "Notes outside the piano";
+            issue.explanation = QString("Pianomania can’t play the notes above C8 or below A0%1: move them into the piano’s range or remove them.").arg(where);
+        } else if (feature == "transposing-instrument") {
+            issue.title = "Transposing instrument";
+            issue.explanation = QString("Pianomania can’t play %1, because it sounds in a different key from how it’s written: change it to Piano in the Instruments panel.")
+                                .arg(variant.isEmpty() ? QString("this part") : variant);
+        } else if (feature == "clef") {
+            issue.title = "Clefs";
+            issue.explanation = QString("Pianomania can’t read the clef%1: change it to a treble clef or a bass clef.").arg(where);
+        } else if (feature == "repeat-navigation") {
+            const QString jump = variant.section('|', 0, 0);
+            const QString missing = variant.section('|', 1);
+            issue.title = jump;
+            issue.explanation = missing == "segno" ? QString("The %1%2 has no segno to go back to: add a segno where the music repeats from.").arg(jump, where)
+                : missing == "fine" ? QString("The %1%2 has no Fine to end at: add a Fine where the music ends.").arg(jump, where)
+                : missing == "to-coda" ? QString("The %1%2 has no To Coda to leave from: add a To Coda where the music goes to the coda.").arg(jump, where)
+                : QString("The %1%2 has no Coda after it: add a Coda where the coda starts.").arg(jump, where);
+        } else if (feature == "ornament-trill-tie") {
+            issue.title = "Trills over ties";
+            issue.explanation = QString("Pianomania can’t play a trill over a tied note%1: remove the tie, or write the trilled note as one longer note.").arg(where);
+        } else if (feature == "piano-staff-topology" && variant == "top-staff-hidden") {
+            issue.title = "Staff layout";
+            issue.explanation = "Pianomania can’t play this score while its top staff is hidden: show it in the Instruments panel.";
+        } else if (reason == "malformed_xml") {
             issue.title = "Score file";
             issue.explanation = "The score file couldn’t be read. Try exporting it again.";
         } else if (reason == "invalid_tie_anchor") {
@@ -1128,6 +1397,31 @@ MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
     issue.explanation = effects.join(" ");
     return issue;
 }
+}
+
+QList<FatalProblem> mu::project::notationcompatibility::fatalProblems(const QJsonObject& report)
+{
+    QList<FatalProblem> problems;
+    for (const QJsonValue& value : report["findings"].toArray()) {
+        const QJsonObject row = value.toObject();
+        if (row["severity"] != "fatal") continue;
+        const MusicianIssue issue = musicianIssue(report, row);
+        FatalProblem problem { 0, QString(), issue.title, issue.explanation };
+        for (const QJsonValue& entry : row["locations"].toArray()) {
+            const QJsonObject location = entry.toObject();
+            bool valid = false;
+            const int measure = location["displayedMeasureNumber"].toString().toInt(&valid);
+            if (valid && measure > 0 && (problem.bar == 0 || measure < problem.bar)) {
+                problem.bar = measure;
+                problem.measureId = location["measureId"].toString();
+            }
+        }
+        problems.append(problem);
+    }
+    std::stable_sort(problems.begin(), problems.end(), [](const FatalProblem& left, const FatalProblem& right) {
+        return left.bar < right.bar;
+    });
+    return problems;
 }
 
 bool SummaryModel::needsFix() const { return !admits(m_report); }

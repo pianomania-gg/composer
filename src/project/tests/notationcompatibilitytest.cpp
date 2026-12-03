@@ -3,6 +3,14 @@
 #include <vector>
 #include <QJsonArray>
 #include "project/internal/notationcompatibility.h"
+#include "engraving/dom/chord.h"
+#include "engraving/dom/instrument.h"
+#include "engraving/dom/masterscore.h"
+#include "engraving/dom/measure.h"
+#include "engraving/dom/note.h"
+#include "engraving/dom/part.h"
+#include "engraving/dom/segment.h"
+#include "engraving/tests/utils/scorerw.h"
 
 using namespace mu::project::notationcompatibility;
 namespace {
@@ -106,4 +114,173 @@ TEST(NotationCompatibility, MissingIdentityRejectsAndCanonicalBytesStayUnchanged
     QByteArray original = mei;
     auto report = analyzeMei(mei, inventoryScore(nullptr, "fixture"));
     EXPECT_FALSE(admits(report)); EXPECT_EQ(mei, original);
+}
+
+namespace {
+// One measure per entry, each with its own note on the top staff, then the entry's own MEI inside the measure.
+QByteArray measures(const QList<QByteArray>& contents, const QByteArray& before = {})
+{
+    QByteArray body = before;
+    for (int index = 0; index < contents.size(); ++index) {
+        const QByteArray number = QByteArray::number(index + 1);
+        body += "<measure xml:id='m" + number + "' n='" + number + "'><staff n='1'><layer n='1'><note xml:id='n" + number
+            + "' idx='0' pname='c' oct='4' dur='1' beat='1'/></layer></staff>" + contents[index] + "</measure>";
+    }
+    return "<mei><music><body><mdiv><score><section>" + body + "</section></score></mdiv></body></music></mei>";
+}
+QJsonObject analyze(const QByteArray& mei)
+{
+    return analyzeMei(mei, inventoryScore(nullptr, "fixture"));
+}
+QByteArray jump(const QByteArray& function, const QByteArray& type, const QByteArray& words)
+{
+    return "<repeatMark xml:id='r" + type + "' func='" + function + "' type='" + type + "'>" + words + "</repeatMark>";
+}
+}
+TEST(NotationCompatibility, UnfinishedJumpsAreRefusedAtTheirBar)
+{
+    const QByteArray segno = jump("segno", "mscore-marker-segno", "");
+    const QByteArray toCoda = jump("coda", "mscore-marker-to-coda", "To Coda");
+    const QByteArray coda = jump("coda", "mscore-marker-coda", "");
+    const QByteArray fine = jump("fine", "mscore-marker-fine", "Fine");
+    const QByteArray dalSegnoAlCoda = jump("dalSegno", "mscore-jump-ds-al-coda", "D.S. al Coda");
+    const QByteArray daCapoAlFine = jump("daCapo", "mscore-jump-dc-al-fine", "D.C. al Fine");
+    const QByteArray daCapoAlCoda = jump("daCapo", "mscore-jump-dc-al-coda", "D.C. al Coda");
+
+    EXPECT_TRUE(admits(analyze(measures({ segno, toCoda, dalSegnoAlCoda, coda }))));
+    EXPECT_TRUE(admits(analyze(measures({ "", fine, daCapoAlFine }))));
+    EXPECT_TRUE(admits(analyze(measures({ "", "", "<dir type='mscore-staff-text'>D.S. al Fine</dir>" }))));
+
+    const auto refusal = [](const QByteArray& mei) {
+        const QJsonObject report = analyze(mei);
+        EXPECT_FALSE(admits(report));
+        const QList<FatalProblem> problems = fatalProblems(report);
+        EXPECT_EQ(problems.size(), 1);
+        return problems.isEmpty() ? FatalProblem() : problems.first();
+    };
+    FatalProblem withoutSegno = refusal(measures({ "", toCoda, dalSegnoAlCoda, coda }));
+    EXPECT_EQ(withoutSegno.bar, 3);
+    EXPECT_EQ(withoutSegno.measureId, "m3");
+    EXPECT_EQ(withoutSegno.title, "D.S. al Coda");
+    EXPECT_EQ(withoutSegno.explanation,
+              QString("The D.S. al Coda in bar 3 has no segno to go back to: add a segno where the music repeats from."));
+    // A segno after the D.S. is no place to go back to.
+    EXPECT_EQ(refusal(measures({ "", toCoda, dalSegnoAlCoda, segno + coda })).bar, 3);
+    EXPECT_EQ(refusal(measures({ "", "", daCapoAlFine })).explanation,
+              QString("The D.C. al Fine in bar 3 has no Fine to end at: add a Fine where the music ends."));
+    EXPECT_TRUE(refusal(measures({ "", "", daCapoAlCoda, coda })).explanation.contains("in bar 3 has no To Coda to leave from: add a To Coda"));
+    EXPECT_TRUE(refusal(measures({ "", toCoda, daCapoAlCoda })).explanation.contains("in bar 3 has no Coda after it: add a Coda"));
+    // The game reads a jump's words as well as its function.
+    EXPECT_EQ(refusal(measures({ "", "<repeatMark xml:id='w1'>D.S. al Fine</repeatMark>" })).title, "D.S. al Fine");
+}
+TEST(NotationCompatibility, ClefsTheGameCannotPlaceAreRefused)
+{
+    const auto opening = [](const QByteArray& clef) {
+        return measures({ "" }, "<scoreDef><staffGrp><staffDef n='1' lines='5'>" + clef + "</staffDef></staffGrp></scoreDef>");
+    };
+    for (const QByteArray& clef : { QByteArray("<clef shape='G' line='2'/>"), QByteArray("<clef shape='F' line='4' dis='8' dis.place='below'/>"),
+                                    QByteArray("<clef shape='C' line='3'/>"), QByteArray("<clef shape='G' line='1'/>") }) {
+        EXPECT_TRUE(admits(analyze(opening(clef)))) << clef.constData();
+    }
+    for (const QByteArray& clef : { QByteArray("<clef shape='perc'/>"), QByteArray("<clef shape='TAB' line='5'/>"),
+                                    QByteArray("<clef shape='G' line='3'/>"), QByteArray("<clef shape='G' line='2' dis='8'/>") }) {
+        const QJsonObject report = analyze(opening(clef));
+        EXPECT_FALSE(admits(report)) << clef.constData();
+        const QList<FatalProblem> problems = fatalProblems(report);
+        ASSERT_EQ(problems.size(), 1);
+        EXPECT_EQ(problems.first().bar, 1);
+        EXPECT_EQ(problems.first().title, "Clefs");
+    }
+    const QJsonObject midScore = analyze(measures({ "", "" }).replace("<note xml:id='n2'", "<clef shape='perc'/><note xml:id='n2'"));
+    ASSERT_EQ(fatalProblems(midScore).size(), 1);
+    EXPECT_EQ(fatalProblems(midScore).first().bar, 2);
+    EXPECT_EQ(fatalProblems(midScore).first().explanation,
+              QString("Pianomania can’t read the clef in bar 2: change it to a treble clef or a bass clef."));
+}
+TEST(NotationCompatibility, PickupBarsAreNumberedAsComposerShowsThem)
+{
+    // Composer writes no @n on an irregular measure (a pickup); the bar after it is bar 1.
+    const auto withPickup = [](QByteArray mei) {
+        return mei.replace("<measure xml:id='m1' n='1'>", "<measure xml:id='m1'>")
+               .replace("<measure xml:id='m2' n='2'>", "<measure xml:id='m2' n='1'>")
+               .replace("<measure xml:id='m3' n='3'>", "<measure xml:id='m3' n='2'>");
+    };
+    const QByteArray percussion = "<clef shape='perc'/>";
+    const QJsonObject inPickup = analyze(withPickup(measures({ "", "", "" }).replace("<note xml:id='n1'", percussion + "<note xml:id='n1'")));
+    ASSERT_EQ(fatalProblems(inPickup).size(), 1);
+    EXPECT_EQ(fatalProblems(inPickup).first().bar, 1);
+    EXPECT_EQ(fatalProblems(inPickup).first().measureId, "m1");
+
+    QByteArray twoClefs = withPickup(measures({ "", "", "" }));
+    twoClefs.replace("<note xml:id='n2'", percussion + "<note xml:id='n2'").replace("<note xml:id='n3'", percussion + "<note xml:id='n3'");
+    const QList<FatalProblem> problems = fatalProblems(analyze(twoClefs));
+    ASSERT_EQ(problems.size(), 1);
+    EXPECT_EQ(problems.first().bar, 1);
+    EXPECT_EQ(problems.first().measureId, "m2");
+    EXPECT_EQ(problems.first().explanation,
+              QString("Pianomania can’t read the clef in bars 1 and 2: change it to a treble clef or a bass clef."));
+}
+TEST(NotationCompatibility, TrillOverATieIsRefused)
+{
+    const QByteArray trill = "<trill xml:id='t1' startid='#n1'/>";
+    const QByteArray tie = "<tie xml:id='ti1' startid='#n1' endid='#n2'/>";
+    EXPECT_TRUE(admits(analyze(measures({ trill, "" }))));
+    EXPECT_TRUE(admits(analyze(measures({ tie, "" }))));
+    const QJsonObject report = analyze(measures({ tie + trill, "" }));
+    EXPECT_FALSE(admits(report));
+    const QList<FatalProblem> problems = fatalProblems(report);
+    ASSERT_EQ(problems.size(), 1);
+    EXPECT_EQ(problems.first().bar, 1);
+    EXPECT_EQ(problems.first().title, "Trills over ties");
+}
+TEST(NotationCompatibility, HiddenTopStaffIsRefusedForTheWholeScore)
+{
+    const QByteArray both = "<scoreDef><staffGrp><staffDef n='1' lines='5'/><staffDef n='2' lines='5'/></staffGrp></scoreDef>";
+    EXPECT_TRUE(admits(analyze(measures({ "" }, both))));
+    const QByteArray lowerOnly = "<scoreDef><staffGrp><staffDef n='2' lines='5'/></staffGrp></scoreDef>";
+    const QJsonObject report = analyze(measures({ "" }, lowerOnly).replace("<staff n='1'>", "<staff n='2'>"));
+    EXPECT_FALSE(admits(report));
+    const QList<FatalProblem> problems = fatalProblems(report);
+    ASSERT_EQ(problems.size(), 1);
+    EXPECT_EQ(problems.first().bar, 0);
+    EXPECT_EQ(problems.first().title, "Staff layout");
+    EXPECT_TRUE(fatalSummary(report).startsWith("Score compatibility admission rejected: Hidden top staff: 1"));
+}
+TEST(NotationCompatibility, SourceRefusalsNameTheirBarAndReachTheExportReport)
+{
+    const muse::String fixturePath = muse::String::fromUtf8(project_test_DATA_ROOT)
+                                     + u"/src/project/tests/data/pianomania-coordinated-export.mscx";
+    std::unique_ptr<mu::engraving::MasterScore> score(mu::engraving::ScoreRW::readScore(fixturePath, true));
+    ASSERT_NE(score, nullptr);
+    const QString sourcePath = fixturePath.toQString();
+    EXPECT_TRUE(admits(inventoryScore(score.get(), sourcePath).report));
+
+    mu::engraving::Note* high = nullptr;
+    for (mu::engraving::Segment* segment = score->firstSegment(mu::engraving::SegmentType::ChordRest); segment && !high;
+         segment = segment->next1(mu::engraving::SegmentType::ChordRest)) {
+        mu::engraving::EngravingItem* element = segment->element(0);
+        if (element && element->isChord()) high = mu::engraving::toChord(element)->upNote();
+    }
+    ASSERT_NE(high, nullptr);
+    high->setPitch(109);
+    const int highBar = high->chord()->measure()->no() + 1;
+    score->parts().front()->instrument()->setTranspose(mu::engraving::Interval(-1, -2));
+
+    const SourceInventory source = inventoryScore(score.get(), sourcePath);
+    EXPECT_FALSE(admits(source.report));
+    const QJsonObject exported = analyzeMei(measures({ "" }), source);
+    EXPECT_FALSE(admits(exported));
+    const QList<FatalProblem> problems = fatalProblems(exported);
+    ASSERT_EQ(problems.size(), 2);
+    QStringList titles;
+    for (const FatalProblem& problem : problems) {
+        titles.append(problem.title);
+        EXPECT_FALSE(problem.explanation.isEmpty());
+    }
+    titles.sort();
+    EXPECT_EQ(titles, QStringList({ "Notes outside the piano", "Transposing instrument" }));
+    for (const FatalProblem& problem : problems) {
+        EXPECT_EQ(problem.bar, problem.title == "Transposing instrument" ? 1 : highBar);
+    }
+    EXPECT_TRUE(fatalSummary(exported).contains("(measure " + QString::number(highBar) + ")"));
 }
