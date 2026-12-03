@@ -85,13 +85,13 @@ const UiActionList ApplicationUiActions::m_actions = {
     UiAction("composer-guide",
              mu::context::UiCtxAny,
              mu::context::CTX_ANY,
-             TranslatableString("action", "Composer guide")
+             TranslatableString("action", "Composer Guide")
              ),
     UiAction("online-handbook",
              mu::context::UiCtxAny,
              mu::context::CTX_ANY,
-             TranslatableString("action", "Composer &guide"),
-             TranslatableString("action", "Open Pianomania Composer guide")
+             TranslatableString("action", "Composer &Guide"),
+             TranslatableString("action", "Open the Composer Guide")
              ),
     UiAction("revert-factory",
              mu::context::UiCtxAny,

@@ -14,8 +14,8 @@ FlatButton {
     transparent: true
     textFormat: Text.PlainText
     text: account.error ? qsTrc("appshell", "Account unavailable")
-                       : account.signedIn ? "" : qsTrc("appshell", "Sign in to Pianomania")
-    toolTipTitle: account.signedIn ? qsTrc("appshell", "Signed in as %1").arg(account.email) : text
+                       : account.signedIn ? "" : qsTrc("appshell", "Log in to Pianomania")
+    toolTipTitle: account.signedIn ? qsTrc("appshell", "Logged in as %1").arg(account.email) : text
     toolTipDescription: account.error
     accessible.name: toolTipTitle
     onClicked: account.openAccount()
@@ -29,7 +29,7 @@ FlatButton {
         spacing: 0
         StyledTextLabel {
             width: parent.width
-            text: qsTrc("appshell", "Signed in as")
+            text: qsTrc("appshell", "Logged in as")
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignLeft
             font: Qt.font({ family: ui.theme.bodyFont.family, pixelSize: Math.max(10, ui.theme.bodyFont.pixelSize - 2) })
