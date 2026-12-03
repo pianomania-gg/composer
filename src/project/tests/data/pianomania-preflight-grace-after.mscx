@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.70">
+  <programVersion>4.7.4</programVersion>
+  <programRevision>a768549dcf9e46e2049f996138474822c72406e1</programRevision>
+  <Score>
+    <eid>u/D/fbI5kkM_Upep/MbgZXC</eid>
+    <Division>480</Division>
+    <showInvisible>1</showInvisible>
+    <showUnprintable>1</showUnprintable>
+    <showFrames>1</showFrames>
+    <showMargins>0</showMargins>
+    <open>1</open>
+    <metaTag name="arranger"></metaTag>
+    <metaTag name="composer">Notation Edge Fixture</metaTag>
+    <metaTag name="copyright">CC0 1.0 — original fixture music</metaTag>
+    <metaTag name="creationDate">2026-12-02</metaTag>
+    <metaTag name="lyricist"></metaTag>
+    <metaTag name="movementNumber"></metaTag>
+    <metaTag name="movementTitle"></metaTag>
+    <metaTag name="originalFormat">musicxml</metaTag>
+    <metaTag name="platform">Apple Macintosh</metaTag>
+    <metaTag name="source"></metaTag>
+    <metaTag name="translator"></metaTag>
+    <metaTag name="workNumber"></metaTag>
+    <metaTag name="workTitle">Afterbeat</metaTag>
+    <Part id="1">
+      <Staff>
+        <eid>bxAW/rCnA2G_G8bkbBup31C</eid>
+        <StaffType group="pitched">
+          <name>stdNormal</name>
+          </StaffType>
+        <bracket type="1" span="2" col="1" visible="1"/>
+        <barLineSpan>1</barLineSpan>
+        </Staff>
+      <Staff>
+        <eid>dtPd+r9qd5P_+qqXns582GK</eid>
+        <StaffType group="pitched">
+          <name>stdNormal</name>
+          </StaffType>
+        </Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano">
+        <longName>Piano</longName>
+        <trackName>Piano</trackName>
+        <minPitchP>21</minPitchP>
+        <maxPitchP>108</maxPitchP>
+        <minPitchA>21</minPitchA>
+        <maxPitchA>108</maxPitchA>
+        <instrumentId>keyboard.piano</instrumentId>
+        <clef staff="2">F</clef>
+        <Articulation>
+          <velocity>100</velocity>
+          <gateTime>95</gateTime>
+          </Articulation>
+        <Articulation name="staccatissimo">
+          <velocity>100</velocity>
+          <gateTime>33</gateTime>
+          </Articulation>
+        <Articulation name="staccato">
+          <velocity>100</velocity>
+          <gateTime>50</gateTime>
+          </Articulation>
+        <Articulation name="portato">
+          <velocity>100</velocity>
+          <gateTime>67</gateTime>
+          </Articulation>
+        <Articulation name="tenuto">
+          <velocity>100</velocity>
+          <gateTime>100</gateTime>
+          </Articulation>
+        <Articulation name="marcato">
+          <velocity>120</velocity>
+          <gateTime>67</gateTime>
+          </Articulation>
+        <Articulation name="sforzato">
+          <velocity>150</velocity>
+          <gateTime>100</gateTime>
+          </Articulation>
+        <Articulation name="sforzatoStaccato">
+          <velocity>150</velocity>
+          <gateTime>50</gateTime>
+          </Articulation>
+        <Articulation name="marcatoStaccato">
+          <velocity>120</velocity>
+          <gateTime>50</gateTime>
+          </Articulation>
+        <Articulation name="marcatoTenuto">
+          <velocity>120</velocity>
+          <gateTime>100</gateTime>
+          </Articulation>
+        <Channel>
+          <program value="0"/>
+          <controller ctrl="10" value="63"/>
+          <synti>Fluid</synti>
+          </Channel>
+        </Instrument>
+      </Part>
+    <Staff id="1">
+      <VBox>
+        <height>10</height>
+        <eid>ObEfAonGhTB_v7r3cwPuLKI</eid>
+        <Text>
+          <eid>hv0caSrpBRF_GecBQDK9I9B</eid>
+          <style>title</style>
+          <text>Afterbeat</text>
+          </Text>
+        <Text>
+          <eid>dHfF6oLVKVP_/Og4qi2Cd2L</eid>
+          <style>composer</style>
+          <text>Notation Edge Fixture</text>
+          </Text>
+        </VBox>
+      <Measure>
+        <eid>PE8mA/6T+xJ_9GI9k23EI9E</eid>
+        <voice>
+          <Clef>
+            <concertClefType>G</concertClefType>
+            <transposingClefType>G</transposingClefType>
+            <isHeader>1</isHeader>
+            <eid>LTAzA2onh1B_rlzfsQLOsSH</eid>
+            </Clef>
+          <TimeSig>
+            <eid>G82dObuzbyF_PJMirwHgIYG</eid>
+            <sigN>4</sigN>
+            <sigD>4</sigD>
+            </TimeSig>
+          <Tempo>
+            <tempo>2</tempo>
+            <followText>1</followText>
+            <eid>yxr8/Ut/PbP_sT5y59QgSVJ</eid>
+            <text><sym>metNoteQuarterUp</sym><font face="Edwin"/> = 120</text>
+            </Tempo>
+          <Chord>
+            <eid>G8DsJdyjvQL_EJOYZicnIcM</eid>
+            <durationType>half</durationType>
+            <Note>
+              <eid>qohDJCj+x9J_cyQE4M95gZM</eid>
+              <pitch>72</pitch>
+              <tpc>14</tpc>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>XrNExbBwgOE_DH6AdauWFNN</eid>
+            <durationType>16th</durationType>
+            <grace16after/>
+            <Note>
+              <eid>h+Z1ce5ftfB_FxfQeUb4OGJ</eid>
+              <Events>
+                <Event>
+                  <len>0</len>
+                  </Event>
+                </Events>
+              <pitch>76</pitch>
+              <tpc>18</tpc>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>pHkPPqs6aGH_yeLpRh0+48</eid>
+            <durationType>16th</durationType>
+            <grace16after/>
+            <Note>
+              <eid>wn4n5mYfRLO_NO9OoXLZMZE</eid>
+              <Events>
+                <Event>
+                  <len>0</len>
+                  </Event>
+                </Events>
+              <pitch>77</pitch>
+              <tpc>13</tpc>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>5X6rjBmvZIL_17rsJ1eDICP</eid>
+            <durationType>half</durationType>
+            <Note>
+              <eid>OCqRfhLnflM_GCv1oGhUSBL</eid>
+              <pitch>74</pitch>
+              <tpc>16</tpc>
+              </Note>
+            </Chord>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>02kvPecMpFL_ivWLgUixJhH</eid>
+        <voice>
+          <Chord>
+            <eid>e/4Pt3pANvN_3B+fdhAqrUL</eid>
+            <durationType>whole</durationType>
+            <Note>
+              <eid>bhQNjXxsAvO_pW8O2pxCEGH</eid>
+              <pitch>76</pitch>
+              <tpc>18</tpc>
+              </Note>
+            </Chord>
+          <BarLine>
+            <subtype>end</subtype>
+            <eid>hQ+va4BLcvI_y5GVVOJANdB</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice>
+          <Clef>
+            <concertClefType>F</concertClefType>
+            <transposingClefType>F</transposingClefType>
+            <isHeader>1</isHeader>
+            <eid>FM0MMvD0dgE_ZR8ybDrKFIC</eid>
+            </Clef>
+          <TimeSig>
+            <eid>H/Y0xaps3FE_KvL8MZZkG1F</eid>
+            <sigN>4</sigN>
+            <sigD>4</sigD>
+            </TimeSig>
+          <Chord>
+            <eid>SyUZgF86O/D_tNJTOggbpIN</eid>
+            <durationType>whole</durationType>
+            <Note>
+              <eid>q70348/1KSC_BHpNnMCbSLG</eid>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              </Note>
+            </Chord>
+          </voice>
+        </Measure>
+      <Measure>
+        <voice>
+          <Chord>
+            <eid>6bS/4MT5+8D_UAh9TwtPBjD</eid>
+            <durationType>whole</durationType>
+            <Note>
+              <eid>UycUrgZEH1N_FDAsV+zwO6</eid>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              </Note>
+            </Chord>
+          <BarLine>
+            <subtype>end</subtype>
+            <eid>l6OqQyAVbgJ_lY69nVF3D+</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      </Staff>
+    </Score>
+  </museScore>

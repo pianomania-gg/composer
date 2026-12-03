@@ -77,6 +77,10 @@ target_sources(project PRIVATE
     internal/composerbackgrounddialog.h
     internal/composersongdetails.cpp
     internal/composersongdetails.h
+    internal/composerdialogstyle.cpp
+    internal/composerdialogstyle.h
+    internal/composerexportproblemdialog.cpp
+    internal/composerexportproblemdialog.h
     internal/composersession.cpp
     internal/composersession.h
     internal/projectactionscontroller.cpp

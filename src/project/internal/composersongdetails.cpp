@@ -1,129 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "composersongdetails.h"
+#include "composerdialogstyle.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFrame>
-#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QPainter>
-#include <QPainterPath>
 #include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <functional>
-#include <array>
-#include <cmath>
-
-static void initSongDetailsResources()
-{
-    Q_INIT_RESOURCE(composer_song_details);
-}
 
 namespace mu::project::composer {
 namespace {
-struct SongDetailsFonts {
-    QString controls;
-    QString title;
-    QString rating;
-};
-
-const SongDetailsFonts& songDetailsFonts()
-{
-    static const SongDetailsFonts fonts = [] {
-        initSongDetailsResources();
-        auto load = [](const QString& file) {
-            const int id = QFontDatabase::addApplicationFont(":/composer/song-details/" + file);
-            return QFontDatabase::applicationFontFamilies(id).value(0);
-        };
-        return SongDetailsFonts { load("Inter-Regular.ttf"), load("Inter-Medium.ttf"),
-                                  load("BarlowCondensed-ExtraBoldItalic.ttf") };
-    }();
-    return fonts;
-}
-
-// The outer dialog stays rectangular; internal surfaces share the game's 7° angle.
-// Same circular tangent arcs and uniform radius clamp as the game's SkewGeometry.
-// Game action/card radii (16/18) are halved for Composer's smaller control scale.
-QPainterPath skewSurface(const QRectF& rect, qreal requestedRadius)
-{
-    const qreal inset = rect.height() * 0.12278456; // tan(7°)
-    const std::array<QPointF, 4> corners { QPointF(rect.left() + inset, rect.top()), rect.topRight(),
-                                         QPointF(rect.right() - inset, rect.bottom()), rect.bottomLeft() };
-    auto length = [](const QPointF& point) { return std::hypot(point.x(), point.y()); };
-    std::array<QPointF, 4> previous, next;
-    std::array<qreal, 4> halfAngles, tangents;
-    qreal radius = qMin(requestedRadius, rect.height() * 0.5);
-    for (int i = 0; i < 4; ++i) {
-        previous[i] = corners[(i + 3) % 4] - corners[i];
-        next[i] = corners[(i + 1) % 4] - corners[i];
-        previous[i] /= length(previous[i]);
-        next[i] /= length(next[i]);
-        const qreal dot = QPointF::dotProduct(previous[i], next[i]);
-        halfAngles[i] = std::acos(qBound(qreal(-1), dot, qreal(1))) * 0.5;
-        tangents[i] = radius / std::tan(halfAngles[i]);
-    }
-    qreal factor = 1;
-    for (int i = 0; i < 4; ++i) {
-        factor = qMin(factor, length(corners[(i + 1) % 4] - corners[i]) / (tangents[i] + tangents[(i + 1) % 4]));
-    }
-    radius *= factor;
-    QPainterPath path;
-    constexpr qreal radiansToDegrees = 180.0 / 3.14159265358979323846;
-    for (int i = 0; i < 4; ++i) {
-        const qreal tangent = radius / std::tan(halfAngles[i]);
-        const QPointF entry = corners[i] + previous[i] * tangent;
-        QPointF bisector = previous[i] + next[i];
-        bisector /= length(bisector);
-        const QPointF center = corners[i] + bisector * (radius / std::sin(halfAngles[i]));
-        if (i == 0) path.moveTo(entry); else path.lineTo(entry);
-        const qreal start = -std::atan2(entry.y() - center.y(), entry.x() - center.x()) * radiansToDegrees;
-        const qreal sweep = -(180.0 - 2.0 * halfAngles[i] * radiansToDegrees);
-        path.arcTo(QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2), start, sweep);
-    }
-    path.closeSubpath();
-    return path;
-}
-
-class SongDetailsButton : public QPushButton {
-public:
-    SongDetailsButton(const QString& text, bool primary, QWidget* parent)
-        : QPushButton(text, parent), m_primary(primary)
-    {
-        setMinimumSize(primary ? 126 : 104, 42);
-        setCursor(Qt::PointingHandCursor);
-    }
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF face(1, 1, width() - 2, height() - 5);
-        painter.fillPath(skewSurface(face.translated(0, 3), 8), QColor("#02070d"));
-        QLinearGradient fill(face.topLeft(), face.bottomLeft());
-        fill.setColorAt(0, QColor(m_primary ? (underMouse() ? "#3d9256" : "#347c4a") : "#273443"));
-        fill.setColorAt(1, QColor(m_primary ? (isDown() ? "#205b35" : "#29643c") : "#17212d"));
-        painter.setPen(QPen(QColor(hasFocus() ? "#ecf2f8" : m_primary ? "#65a878" : "#536377"), hasFocus() ? 2 : 1));
-        painter.setBrush(fill);
-        painter.drawPath(skewSurface(face, 8));
-        QFont font(songDetailsFonts().rating);
-        font.setPixelSize(24);
-        font.setItalic(true);
-        font.setWeight(QFont::ExtraBold);
-        painter.setFont(font);
-        painter.setPen(QColor("#f1f4f8"));
-        painter.drawText(face, Qt::AlignCenter, text().toUpper());
-    }
-private:
-    bool m_primary;
-};
-
 class SongDetailsCard : public QFrame {
 public:
     explicit SongDetailsCard(QWidget* parent) : QFrame(parent) {}
@@ -150,7 +46,7 @@ std::optional<SongDetails> chooseSongDetails(QWidget* parent, const SongDetails&
     dialog.setWindowTitle(QDialog::tr("Song details"));
     dialog.resize(800, 520);
     dialog.setMinimumWidth(640);
-    const auto& fonts = songDetailsFonts();
+    const auto& fonts = dialogFonts();
     dialog.setFont(QFont(fonts.controls));
     dialog.setStyleSheet(QString(
         "QDialog#composerSongDetailsDialog { background: #050c14; color: #edf2f8; border: 1px solid #3a4e68; }"
@@ -316,9 +212,9 @@ std::optional<SongDetails> chooseSongDetails(QWidget* parent, const SongDetails&
     layout->addWidget(error);
     addRule();
     auto* buttons = new QDialogButtonBox(&dialog);
-    auto* cancel = new SongDetailsButton(QDialog::tr("Cancel"), false, &dialog);
+    auto* cancel = new DialogButton(QDialog::tr("Cancel"), false, &dialog);
     buttons->addButton(cancel, QDialogButtonBox::RejectRole);
-    auto* apply = new SongDetailsButton(QDialog::tr("Apply"), true, &dialog);
+    auto* apply = new DialogButton(QDialog::tr("Apply"), true, &dialog);
     buttons->addButton(apply, QDialogButtonBox::AcceptRole);
     apply->setObjectName("applySongDetails");
     apply->setDefault(true);
