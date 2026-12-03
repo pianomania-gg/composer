@@ -76,6 +76,7 @@ private:
     void openScore(const project::ProjectFile& file);
 
     void restoreLastSession();
+    void tellWhatCannotBeRestored(const project::SessionRecovery& recovery);
     void removeProjectsUnsavedChanges(const muse::io::paths_t& projectsPaths);
 
     std::string m_startupTypeStr;

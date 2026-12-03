@@ -108,6 +108,7 @@ public:
     bool hasAskedAlsoShareAudioCom() const override;
     void setHasAskedAlsoShareAudioCom(bool has) override;
 
+    muse::io::path_t unsavedProjectsPath() const override;
     muse::io::path_t newProjectTemporaryPath() const override;
 
     bool isAccessibleEnabled() const override;

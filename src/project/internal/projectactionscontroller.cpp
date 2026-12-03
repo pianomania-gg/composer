@@ -433,7 +433,17 @@ Ret ProjectActionsController::doOpenProject(const muse::io::path_t& filePath)
     INotationProjectPtr project = rv.val;
 
     bool isNewlyCreated = projectAutoSaver()->isAutosaveOfNewlyCreatedProject(filePath);
-    if (!isNewlyCreated) {
+    if (isNewlyCreated) {
+        //! A never-saved score restored after a crash moves into this window's own unsaved file,
+        //! which this window keeps up to date and removes once the score is saved or closed.
+        const muse::io::path_t windowUnsavedPath = configuration()->newProjectTemporaryPath();
+        if (filePath != windowUnsavedPath) {
+            Ret moved = fileSystem()->move(filePath, windowUnsavedPath, true /*replace*/);
+            if (!moved) {
+                LOGE() << "failed to move restored unsaved score, err: " << moved.toString();
+            }
+        }
+    } else {
         recentFilesController()->prependRecentFile(makeRecentFile(project));
     }
 

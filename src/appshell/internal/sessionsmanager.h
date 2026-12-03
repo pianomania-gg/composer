@@ -31,6 +31,7 @@
 #include "context/iglobalcontext.h"
 #include "multiwindows/imultiwindowsprovider.h"
 #include "project/iprojectconfiguration.h"
+#include "project/iprojectautosaver.h"
 #include "iappshellconfiguration.h"
 
 #include "isessionsmanager.h"
@@ -43,6 +44,7 @@ class SessionsManager : public ISessionsManager, public muse::Contextable, publi
     muse::GlobalInject<IAppShellConfiguration> configuration;
     muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
     muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectAutoSaver> projectAutoSaver = { this };
 
 public:
     SessionsManager(const muse::modularity::ContextPtr& iocCtx)
@@ -52,8 +54,9 @@ public:
     void deinit();
 
     bool hasProjectsForRestore() override;
+    project::SessionRecovery recovery() const override;
 
-    void restore() override;
+    void restore(const muse::io::paths_t& projectsPaths) override;
     void reset() override;
 
 private:

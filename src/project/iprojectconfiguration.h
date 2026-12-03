@@ -131,6 +131,7 @@ public:
     virtual bool hasAskedAlsoShareAudioCom() const = 0;
     virtual void setHasAskedAlsoShareAudioCom(bool has) = 0;
 
+    virtual muse::io::path_t unsavedProjectsPath() const = 0;
     virtual muse::io::path_t newProjectTemporaryPath() const = 0;
 
     virtual bool isAccessibleEnabled() const = 0;

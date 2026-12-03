@@ -23,6 +23,8 @@
 #define MU_APPSHELL_ISESSIONSMANAGER_H
 
 #include "modularity/imoduleinterface.h"
+#include "io/path.h"
+#include "project/iprojectautosaver.h"
 
 namespace mu::appshell {
 class ISessionsManager : MODULE_CONTEXT_INTERFACE
@@ -33,8 +35,9 @@ public:
     virtual ~ISessionsManager() = default;
 
     virtual bool hasProjectsForRestore() = 0;
+    virtual project::SessionRecovery recovery() const = 0;
 
-    virtual void restore() = 0;
+    virtual void restore(const muse::io::paths_t& projectsPaths) = 0;
     virtual void reset() = 0;
 };
 }

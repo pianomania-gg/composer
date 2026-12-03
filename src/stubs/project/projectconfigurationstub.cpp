@@ -282,6 +282,11 @@ void ProjectConfigurationStub::setHasAskedAlsoShareAudioCom(bool)
 {
 }
 
+muse::io::path_t ProjectConfigurationStub::unsavedProjectsPath() const
+{
+    return muse::io::path_t();
+}
+
 muse::io::path_t ProjectConfigurationStub::newProjectTemporaryPath() const
 {
     return muse::io::path_t();

@@ -65,6 +65,8 @@ target_sources(project PRIVATE
     internal/notationwritersregister.h
     internal/projectautosaver.cpp
     internal/projectautosaver.h
+    internal/sessionrecovery.cpp
+    internal/sessionrecovery.h
     internal/pianomaniaexport.cpp
     internal/pianomaniaexport.h
     internal/notationcompatibility.cpp

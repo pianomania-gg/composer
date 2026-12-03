@@ -55,17 +55,21 @@ void SessionsManager::deinit()
 
 bool SessionsManager::hasProjectsForRestore()
 {
-    return !configuration()->sessionProjectsPaths().empty();
+    return !recovery().empty();
 }
 
-void SessionsManager::restore()
+mu::project::SessionRecovery SessionsManager::recovery() const
 {
-    io::paths_t projects = configuration()->sessionProjectsPaths();
-    if (projects.empty()) {
-        return;
-    }
+    return projectAutoSaver()->sessionRecovery(configuration()->sessionProjectsPaths());
+}
 
-    for (const muse::io::path_t& path : projects) {
+void SessionsManager::restore(const muse::io::paths_t& projectsPaths)
+{
+    //! Every window adds the score it reopens back to the session, under the file it now keeps
+    reset();
+
+    //! The first score opens in this window; each further score needs a window of its own
+    for (const muse::io::path_t& path : projectsPaths) {
         dispatcher()->dispatch("file-open", ActionData::make_arg1<QUrl>(path.toQUrl()));
     }
 }
