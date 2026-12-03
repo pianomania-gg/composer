@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "composerbackgrounddialog.h"
 #include <QBuffer>
+#include <QButtonGroup>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -156,21 +157,15 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
     layout->addLayout(buttons);
 
     std::optional<BackgroundSelection> selected;
-    QVector<QToolButton*> stockButtons;
-    auto select = [&](const QString& path, const QString& caption, QToolButton* choice) {
-        try {
-            auto candidate = readBackground(path);
-            const auto pixmap = croppedPreview(candidate.bytes, preview->size());
-            preview->setPixmap(pixmap);
-            savePreview->setPixmap(pixmap);
-            selected = std::move(candidate);
-            credit->setText(caption);
-            for (auto* button : stockButtons) button->setChecked(button == choice);
-            error->clear();
-            next->setEnabled(true);
-        } catch (const std::exception& exception) {
-            error->setText(QString::fromUtf8(exception.what()));
-        }
+    auto* stockGroup = new QButtonGroup(artworkPage);
+    QToolButton* firstStock = nullptr;
+    auto select = [&](BackgroundSelection candidate, const QPixmap& pixmap, const QString& caption) {
+        preview->setPixmap(pixmap);
+        savePreview->setPixmap(pixmap);
+        selected = std::move(candidate);
+        credit->setText(caption);
+        error->clear();
+        next->setEnabled(true);
     };
     struct Stock { const char* id; const char* title; const char* artist; };
     const Stock stocks[] = {
@@ -189,22 +184,37 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         button->setIconSize(QSize(146, 82));
         button->setCheckable(true);
-        stockButtons.append(button);
+        stockGroup->addButton(button);
         choices->addWidget(button);
         try {
-            button->setIcon(croppedPreview(readBackground(path).bytes, button->iconSize()));
+            const auto candidate = readBackground(path);
+            const auto pixmap = croppedPreview(candidate.bytes, preview->size());
+            button->setIcon(croppedPreview(candidate.bytes, button->iconSize()));
+            const QString caption = button->text() + " · " + QString::fromUtf8(stock.artist);
+            QObject::connect(button, &QToolButton::toggled, &dialog, [&, candidate, pixmap, caption](bool checked) {
+                if (checked) select(candidate, pixmap, caption);
+            });
+            if (!firstStock) firstStock = button;
         } catch (const std::exception& exception) {
             button->setEnabled(false);
             error->setText(QString::fromUtf8(exception.what()));
         }
-        const QString caption = button->text() + " · " + QString::fromUtf8(stock.artist);
-        QObject::connect(button, &QToolButton::clicked, &dialog, [&, path, caption, button] {
-            select(path, caption, button);
-        });
     }
     QObject::connect(custom, &QPushButton::clicked, &dialog, [&] {
         const auto path = QFileDialog::getOpenFileName(&dialog, "Choose a song background", {}, "Images (*.png *.jpg *.jpeg)");
-        if (!path.isEmpty()) select(path, QFileInfo(path).fileName(), nullptr);
+        if (path.isEmpty()) return;
+        try {
+            auto candidate = readBackground(path);
+            const auto pixmap = croppedPreview(candidate.bytes, preview->size());
+            if (auto* checked = stockGroup->checkedButton()) {
+                stockGroup->setExclusive(false);
+                checked->setChecked(false);
+                stockGroup->setExclusive(true);
+            }
+            select(std::move(candidate), pixmap, QFileInfo(path).fileName());
+        } catch (const std::exception& exception) {
+            error->setText(QString::fromUtf8(exception.what()));
+        }
     });
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
         QFileDialog picker(&dialog, "Choose save location…", destination->text(), "Pianomania (*.pm)");
@@ -256,7 +266,7 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         dialog.accept();
     });
     QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    stockButtons.first()->click();
+    if (firstStock) firstStock->setChecked(true);
     if (dialog.exec() != QDialog::Accepted || !selected) return std::nullopt;
     return ExportSelection{*selected, QDir::fromNativeSeparators(destination->text())};
 }

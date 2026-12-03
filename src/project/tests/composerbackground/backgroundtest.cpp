@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <QtTest>
+#include <QAccessible>
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -47,6 +48,33 @@ private slots:
         for (const auto& id : {"courtyard", "windmill", "library", "river"}) {
             QVERIFY(!readBackground(QString(":/composer/backgrounds/%1.jpg").arg(id)).bytes.isEmpty());
         }
+    }
+
+    // Test value: Protects the exported cover when macOS accessibility invokes the toggle action.
+    void accessibleStockSelection()
+    {
+        QTemporaryDir temp;
+        QTimer::singleShot(0, [] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto* river = dialog->findChild<QToolButton*>("riverBackground");
+            auto* courtyard = dialog->findChild<QToolButton*>("courtyardBackground");
+            QVERIFY(river && courtyard && courtyard->isChecked());
+            auto* accessible = QAccessible::queryAccessibleInterface(river);
+            QVERIFY(accessible && accessible->actionInterface());
+            auto* action = accessible->actionInterface();
+            QVERIFY(action->actionNames().contains(QAccessibleActionInterface::toggleAction()));
+            action->doAction(QAccessibleActionInterface::toggleAction());
+            QVERIFY(river->isChecked());
+            QVERIFY(!courtyard->isChecked());
+            QVERIFY(dialog->findChild<QLabel*>("backgroundCredit")->text().contains("River"));
+            auto* next = dialog->findChild<QPushButton*>("continueExport");
+            next->click();
+            next->click();
+        });
+        auto result = chooseExport(nullptr, temp.filePath("river.pm"));
+        QVERIFY(result);
+        QCOMPARE(result->background.bytes, readBackground(":/composer/backgrounds/river.jpg").bytes);
     }
 
     // Test value: Detects cancelled image selection leaking an export at the dialog result boundary.

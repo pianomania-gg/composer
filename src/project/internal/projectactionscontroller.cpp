@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QStandardPaths>
@@ -1098,10 +1099,22 @@ bool ProjectActionsController::editComposerSongDetails()
     if (!project) return false;
     auto meta = project->metaInfo();
     composer::SongDetails details;
-    details.title = meta.title;
+    const bool authoredDetails = meta.additionalTags.contains(composer::SongDetailsVersionTag);
+    details.title = meta.title.trimmed();
+    if (!authoredDetails
+        && (details.title == muse::qtrc("project", "Untitled score") || details.title.compare("Untitled score", Qt::CaseInsensitive) == 0)) {
+        details.title = project->isNewlyCreated() ? QString() : QFileInfo(project->path().toQString()).completeBaseName();
+    }
     for (const auto& role : { QString("composer"), QString("arranger") }) {
         const auto names = (role == "composer" ? meta.composer : meta.arranger).split('\n', Qt::SkipEmptyParts);
-        for (const auto& name : names) details.credits.append({role, name.trimmed()});
+        for (const auto& name : names) {
+            const auto credit = name.trimmed();
+            if (credit.isEmpty() || (!authoredDetails && (credit == muse::qtrc("project", "Composer / arranger")
+                                                          || credit.compare("Composer / arranger", Qt::CaseInsensitive) == 0))) {
+                continue;
+            }
+            details.credits.append({role, credit});
+        }
     }
     if (meta.additionalTags.contains(composer::DifficultyRatingTag)) {
         bool valid = false;
@@ -1228,9 +1241,19 @@ void ProjectActionsController::exportComposer()
         settings.setValue("composer/exportDirectory", QFileInfo(destination).absolutePath());
         QMessageBox saved(QMessageBox::Information, "Pianomania Composer",
                           "Your Pianomania file was exported successfully.", QMessageBox::Ok, parent);
-        saved.setInformativeText("Saved to:\n" + QDir::toNativeSeparators(destination));
+        saved.setInformativeText("Saved to:\n" + QDir::toNativeSeparators(destination)
+                                 + "\n\nIn Pianomania, open Profile → Composer → Import Music and choose this file.");
         saved.setTextFormat(Qt::PlainText);
+#ifdef Q_OS_MACOS
+        auto* reveal = saved.addButton(QMessageBox::tr("Reveal in Finder"), QMessageBox::ActionRole);
+#else
+        auto* reveal = saved.addButton(QMessageBox::tr("Show in Folder"), QMessageBox::ActionRole);
+#endif
         saved.exec();
+        if (saved.clickedButton() == reveal) {
+            const Ret result = interactive()->revealInFileBrowser(destination);
+            if (!result) QMessageBox::warning(parent, "Pianomania Composer", QString::fromStdString(result.text()));
+        }
     } catch (const std::exception& error) {
         QMessageBox::warning(parent, "Pianomania Composer", QString::fromUtf8(error.what()));
     }
