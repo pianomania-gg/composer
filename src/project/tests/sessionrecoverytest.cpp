@@ -95,24 +95,24 @@ TEST(SessionRecoveryTest, MissingScoresAreNamedWithoutTheirFolder)
     SessionRecovery one;
     one.missingSavedProjects = { io::path_t("/Users/me/Documents/Lantern Steps.mscz") };
     EXPECT_EQ(whatCannotBeRestoredText(one),
-              "“Lantern Steps” couldn’t be reopened because it’s no longer where it was saved.");
+              "We couldn’t reopen “Lantern Steps” because it was moved or deleted.");
 
     SessionRecovery three;
     three.missingSavedProjects = { io::path_t("/a/Minuet.mscz"), io::path_t("/b/Waltz.mscz"), io::path_t("/c/Lantern Steps.mscz") };
     EXPECT_EQ(whatCannotBeRestoredText(three),
-              "“Minuet”, “Waltz” and “Lantern Steps” couldn’t be reopened because they’re no longer where they were saved.");
+              "We couldn’t reopen “Minuet”, “Waltz” and “Lantern Steps” because they were moved or deleted.");
 }
 
 TEST(SessionRecoveryTest, LostNeverSavedScoresGetOneSentence)
 {
     SessionRecovery one;
     one.missingNewProjects = 1;
-    EXPECT_EQ(whatCannotBeRestoredText(one), "A new score that was never saved couldn’t be recovered.");
+    EXPECT_EQ(whatCannotBeRestoredText(one), "Unfortunately, your new score was never saved and could not be recovered.");
 
     SessionRecovery both;
     both.missingSavedProjects = { io::path_t("/a/Minuet.mscz") };
     both.missingNewProjects = 2;
     EXPECT_EQ(whatCannotBeRestoredText(both),
-              "“Minuet” couldn’t be reopened because it’s no longer where it was saved. "
-              "2 new scores that were never saved couldn’t be recovered.");
+              "We couldn’t reopen “Minuet” because it was moved or deleted. "
+              "Unfortunately, your 2 new scores were never saved and could not be recovered.");
 }

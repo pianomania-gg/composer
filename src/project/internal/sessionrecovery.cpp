@@ -71,17 +71,17 @@ std::string mu::project::whatCannotBeRestoredText(const SessionRecovery& recover
     QStringList sentences;
 
     if (recovery.missingSavedProjects.size() == 1) {
-        sentences << muse::qtrc("project", "%1 couldn’t be reopened because it’s no longer where it was saved.")
+        sentences << muse::qtrc("project", "We couldn’t reopen %1 because it was moved or deleted.")
             .arg(quotedNamesList(recovery.missingSavedProjects));
     } else if (recovery.missingSavedProjects.size() > 1) {
-        sentences << muse::qtrc("project", "%1 couldn’t be reopened because they’re no longer where they were saved.")
+        sentences << muse::qtrc("project", "We couldn’t reopen %1 because they were moved or deleted.")
             .arg(quotedNamesList(recovery.missingSavedProjects));
     }
 
     if (recovery.missingNewProjects == 1) {
-        sentences << muse::qtrc("project", "A new score that was never saved couldn’t be recovered.");
+        sentences << muse::qtrc("project", "Unfortunately, your new score was never saved and could not be recovered.");
     } else if (recovery.missingNewProjects > 1) {
-        sentences << muse::qtrc("project", "%1 new scores that were never saved couldn’t be recovered.")
+        sentences << muse::qtrc("project", "Unfortunately, your %1 new scores were never saved and could not be recovered.")
             .arg(static_cast<qulonglong>(recovery.missingNewProjects));
     }
 
