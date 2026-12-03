@@ -17,7 +17,9 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <stdexcept>
@@ -44,6 +46,7 @@ constexpr auto stockPrefix = "stock:";
 constexpr auto customPrefix = "custom:";
 // Home shows a background across a full-width row, so a stored copy keeps enough width for a Retina window.
 constexpr int storedBackgroundWidth = 2560;
+constexpr auto backgroundDirectoryKey = "composer/backgroundDirectory";
 
 QString stockPath(const QString& id)
 {
@@ -218,8 +221,15 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         }
     }
     QObject::connect(custom, &QPushButton::clicked, &dialog, [&] {
-        const auto path = QFileDialog::getOpenFileName(&dialog, "Choose a song background", {}, "Images (*.png *.jpg *.jpeg)");
+        // With no start folder the picker opens the working directory, which is the disk root when
+        // Finder launches Composer. Start in Pictures, then where the last chosen image came from.
+        QSettings settings;
+        const QString pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        QString directory = settings.value(backgroundDirectoryKey, pictures).toString();
+        if (!QDir(directory).exists()) directory = pictures;
+        const auto path = QFileDialog::getOpenFileName(&dialog, "Choose a song background", directory, "Images (*.png *.jpg *.jpeg)");
         if (path.isEmpty()) return;
+        settings.setValue(backgroundDirectoryKey, QFileInfo(path).absolutePath());
         try {
             auto candidate = readBackground(path);
             const auto pixmap = croppedPreview(candidate.bytes, preview->size());
