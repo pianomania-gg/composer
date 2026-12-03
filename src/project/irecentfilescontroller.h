@@ -29,9 +29,19 @@
 
 #include "types/projecttypes.h"
 
+#include <QString>
+#include <QUrl>
+
 class QPixmap;
 
 namespace mu::project {
+// What Home shows on a recent score's row besides its name.
+struct RecentScoreCard {
+    QString composer;
+    // Empty when the score was never exported with a background.
+    QUrl background;
+};
+
 class IRecentFilesController : MODULE_CONTEXT_INTERFACE
 {
     INTERFACE_ID(IRecentFilesProvider)
@@ -47,6 +57,7 @@ public:
     virtual void clearRecentFiles() = 0;
 
     virtual muse::async::Promise<QPixmap> thumbnail(const muse::io::path_t& filePath) const = 0;
+    virtual muse::async::Promise<RecentScoreCard> scoreCard(const muse::io::path_t& filePath) const = 0;
 };
 }
 

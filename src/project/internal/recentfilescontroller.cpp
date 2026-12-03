@@ -21,6 +21,8 @@
  */
 #include "recentfilescontroller.h"
 
+#include "composerbackgrounddialog.h"
+
 #include "global/async/async.h"
 #include "global/defer.h"
 #include "global/serialization/json.h"
@@ -211,7 +213,7 @@ void RecentFilesController::setRecentFilesList(const RecentFilesList& list, bool
 
     m_recentFilesList = list;
 
-    cleanUpThumbnailCache(list);
+    cleanUpMetaCache(list);
 
     if (saveAndNotify) {
         saveRecentFilesList();
@@ -253,6 +255,37 @@ void RecentFilesController::saveRecentFilesList()
     }
 }
 
+RecentFilesController::CachedMeta RecentFilesController::cachedMeta(const muse::io::path_t& filePath) const
+{
+    const DateTime lastModified = fileSystem()->lastModified(filePath);
+    auto it = m_metaCache.find(filePath);
+    if (it != m_metaCache.cend() && it->second.lastModified == lastModified) {
+        return it->second;
+    }
+
+    CachedMeta entry;
+    entry.lastModified = lastModified;
+    RetVal<ProjectMeta> rv = mscMetaReader()->readMeta(filePath);
+    entry.ret = rv.ret;
+    if (rv.ret) {
+        entry.thumbnail = rv.val.thumbnail;
+        // The meta reader escapes line breaks and quotes with a backslash; Home shows the credit on one line.
+        QString composerCredit = rv.val.composer;
+        composerCredit.replace(QStringLiteral("\\\n"), QStringLiteral(" ")).replace(QStringLiteral("\\\""), QStringLiteral("\""));
+        entry.card.composer = composerCredit.simplified();
+        const QString background = rv.val.additionalTags.value(composer::BackgroundTag).toString();
+        if (!background.isEmpty()) {
+            try {
+                entry.card.background = composer::backgroundUrl(background, configuration()->composerBackgroundsPath().toQString());
+            } catch (const std::exception& error) {
+                LOGE() << "Home cannot show the background of " << filePath.toStdString() << ": " << error.what();
+            }
+        }
+    }
+    m_metaCache[filePath] = entry;
+    return entry;
+}
+
 Promise<QPixmap> RecentFilesController::thumbnail(const muse::io::path_t& filePath) const
 {
     return Promise<QPixmap>([this, filePath](auto resolve, auto reject) {
@@ -261,25 +294,12 @@ Promise<QPixmap> RecentFilesController::thumbnail(const muse::io::path_t& filePa
         }
 #ifdef QT_CONCURRENT_SUPPORTED
         Concurrent::run([this, filePath, resolve, reject]() {
-            std::lock_guard lock(m_thumbnailCacheMutex);
-
-            DateTime lastModified = fileSystem()->lastModified(filePath);
-
-            auto it = m_thumbnailCache.find(filePath);
-            if (it != m_thumbnailCache.cend()) {
-                if (lastModified == it->second.lastModified) {
-                    (void)resolve(it->second.thumbnail);
-                    return;
-                }
-            }
-
-            RetVal<ProjectMeta> rv = mscMetaReader()->readMeta(filePath);
-            if (!rv.ret) {
-                m_thumbnailCache[filePath] = CachedThumbnail();
-                (void)reject(rv.ret.code(), rv.ret.toString());
+            std::lock_guard lock(m_metaCacheMutex);
+            const CachedMeta meta = cachedMeta(filePath);
+            if (!meta.ret) {
+                (void)reject(meta.ret.code(), meta.ret.toString());
             } else {
-                m_thumbnailCache[filePath] = CachedThumbnail { rv.val.thumbnail, lastModified };
-                (void)resolve(rv.val.thumbnail);
+                (void)resolve(meta.thumbnail);
             }
         });
 #else
@@ -292,25 +312,51 @@ Promise<QPixmap> RecentFilesController::thumbnail(const muse::io::path_t& filePa
     }, PromiseType::AsyncByBody);
 }
 
-void RecentFilesController::cleanUpThumbnailCache(const RecentFilesList& files)
+Promise<RecentScoreCard> RecentFilesController::scoreCard(const muse::io::path_t& filePath) const
+{
+    return Promise<RecentScoreCard>([this, filePath](auto resolve, auto reject) {
+        if (filePath.empty()) {
+            return reject(int(Ret::Code::UnknownError), "Invalid file specified");
+        }
+#ifdef QT_CONCURRENT_SUPPORTED
+        Concurrent::run([this, filePath, resolve, reject]() {
+            std::lock_guard lock(m_metaCacheMutex);
+            const CachedMeta meta = cachedMeta(filePath);
+            if (!meta.ret) {
+                (void)reject(meta.ret.code(), meta.ret.toString());
+            } else {
+                (void)resolve(meta.card);
+            }
+        });
+#else
+        UNUSED(resolve);
+        UNUSED(this);
+        return reject(int(Ret::Code::NotSupported), "NotSupported");
+#endif
+
+        return Promise<RecentScoreCard>::Result::unchecked();
+    }, PromiseType::AsyncByBody);
+}
+
+void RecentFilesController::cleanUpMetaCache(const RecentFilesList& files)
 {
 #ifdef QT_CONCURRENT_SUPPORTED
     Concurrent::run([this, files] {
-        std::lock_guard lock(m_thumbnailCacheMutex);
+        std::lock_guard lock(m_metaCacheMutex);
 
         if (files.empty()) {
-            m_thumbnailCache.clear();
+            m_metaCache.clear();
         } else {
-            std::map<muse::io::path_t, CachedThumbnail> cleanedCache;
+            std::map<muse::io::path_t, CachedMeta> cleanedCache;
 
             for (const RecentFile& file : files) {
-                auto it = m_thumbnailCache.find(file.path);
-                if (it != m_thumbnailCache.cend()) {
+                auto it = m_metaCache.find(file.path);
+                if (it != m_metaCache.cend()) {
                     cleanedCache[file.path] = it->second;
                 }
             }
 
-            m_thumbnailCache = cleanedCache;
+            m_metaCache = cleanedCache;
         }
     });
 #else

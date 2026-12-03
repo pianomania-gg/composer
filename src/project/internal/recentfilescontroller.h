@@ -54,6 +54,7 @@ public:
     void clearRecentFiles() override;
 
     muse::async::Promise<QPixmap> thumbnail(const muse::io::path_t& file) const override;
+    muse::async::Promise<RecentScoreCard> scoreCard(const muse::io::path_t& file) const override;
 
 protected:
     virtual void prependPlatformRecentFile(const muse::io::path_t& path);
@@ -65,19 +66,25 @@ private:
     void setRecentFilesList(const RecentFilesList& list, bool saveAndNotify);
     void saveRecentFilesList();
 
-    void cleanUpThumbnailCache(const RecentFilesList& files);
+    void cleanUpMetaCache(const RecentFilesList& files);
 
     mutable bool m_dirty = true;
     mutable RecentFilesList m_recentFilesList;
     muse::async::Notification m_recentFilesListChanged;
     mutable bool m_isSaving = false;
 
-    struct CachedThumbnail {
+    // What Home reads from a recent score's file, kept until the file changes.
+    struct CachedMeta {
+        muse::Ret ret;
         QPixmap thumbnail;
+        RecentScoreCard card;
         muse::DateTime lastModified;
     };
 
-    mutable std::mutex m_thumbnailCacheMutex;
-    mutable std::map<muse::io::path_t, CachedThumbnail> m_thumbnailCache;
+    // Call with m_metaCacheMutex held.
+    CachedMeta cachedMeta(const muse::io::path_t& filePath) const;
+
+    mutable std::mutex m_metaCacheMutex;
+    mutable std::map<muse::io::path_t, CachedMeta> m_metaCache;
 };
 }

@@ -2,17 +2,21 @@
 #include "composerbackgrounddialog.h"
 #include <QBuffer>
 #include <QButtonGroup>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPixmap>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -28,6 +32,25 @@ static void initializeBackgroundResources()
 }
 
 namespace mu::project::composer {
+namespace {
+struct StockBackground { const char* id; const char* title; const char* artist; };
+constexpr StockBackground stockBackgrounds[] = {
+    {"courtyard", "Moscow Courtyard", "Vasily Polenov"},
+    {"windmill", "The Mill of Montmartre", "Georges Michel"},
+    {"library", "Old Library", "Stanislaw Zhukovsky"},
+    {"river", "River", "Ladislav Mednyanszky"},
+};
+constexpr auto stockPrefix = "stock:";
+constexpr auto customPrefix = "custom:";
+// Home shows a background across a full-width row, so a stored copy keeps enough width for a Retina window.
+constexpr int storedBackgroundWidth = 2560;
+
+QString stockPath(const QString& id)
+{
+    return QString(":/composer/backgrounds/%1.jpg").arg(id);
+}
+}
+
 BackgroundSelection readBackground(const QString& path)
 {
     QFile file(path);
@@ -44,7 +67,7 @@ BackgroundSelection readBackground(const QString& path)
     if ((format != "png" && format != "jpeg" && format != "jpg") || !size.isValid()
         || size.width() > 8192 || size.height() > 8192 || reader.read().isNull())
         throw std::runtime_error("Choose a PNG or JPEG image no larger than 8192 pixels per side.");
-    return {bytes, format == "png" ? "cover.png" : "cover.jpg"};
+    return {bytes, format == "png" ? "cover.png" : "cover.jpg", {}};
 }
 
 static QPixmap croppedPreview(const QByteArray& bytes, const QSize& size)
@@ -167,15 +190,8 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         error->clear();
         next->setEnabled(true);
     };
-    struct Stock { const char* id; const char* title; const char* artist; };
-    const Stock stocks[] = {
-        {"courtyard", "Moscow Courtyard", "Vasily Polenov"},
-        {"windmill", "The Mill of Montmartre", "Georges Michel"},
-        {"library", "Old Library", "Stanislaw Zhukovsky"},
-        {"river", "River", "Ladislav Mednyanszky"},
-    };
-    for (const auto& stock : stocks) {
-        const QString path = QString(":/composer/backgrounds/%1.jpg").arg(stock.id);
+    for (const auto& stock : stockBackgrounds) {
+        const QString path = stockPath(stock.id);
         auto* button = new QToolButton(artworkPage);
         button->setObjectName(QString(stock.id) + "Background");
         button->setText(QString::fromUtf8(stock.title));
@@ -187,7 +203,8 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         stockGroup->addButton(button);
         choices->addWidget(button);
         try {
-            const auto candidate = readBackground(path);
+            auto candidate = readBackground(path);
+            candidate.stockId = QString::fromUtf8(stock.id);
             const auto pixmap = croppedPreview(candidate.bytes, preview->size());
             button->setIcon(croppedPreview(candidate.bytes, button->iconSize()));
             const QString caption = button->text() + " · " + QString::fromUtf8(stock.artist);
@@ -269,5 +286,64 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
     if (firstStock) firstStock->setChecked(true);
     if (dialog.exec() != QDialog::Accepted || !selected) return std::nullopt;
     return ExportSelection{*selected, QDir::fromNativeSeparators(destination->text())};
+}
+
+QString storeBackground(const BackgroundSelection& background, const QString& storeDirectory)
+{
+    if (!background.stockId.isEmpty()) {
+        return QString::fromLatin1(stockPrefix) + background.stockId;
+    }
+    QImage image;
+    if (!image.loadFromData(background.bytes)) {
+        throw std::runtime_error("The background image could not be read. Choose the image again.");
+    }
+    const bool keepsTransparency = image.hasAlphaChannel();
+    const QString name = QString::fromLatin1(QCryptographicHash::hash(background.bytes, QCryptographicHash::Sha256).toHex())
+                         + (keepsTransparency ? ".png" : ".jpg");
+    const QDir directory(storeDirectory);
+    const QString path = directory.filePath(name);
+    if (QFileInfo::exists(path)) {
+        return QString::fromLatin1(customPrefix) + name;
+    }
+    if (!directory.mkpath(".")) {
+        throw std::runtime_error("Could not save the background image. The Pianomania file was not exported.");
+    }
+    if (image.width() > storedBackgroundWidth) {
+        image = image.scaledToWidth(storedBackgroundWidth, Qt::SmoothTransformation);
+    }
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly)
+        || !image.save(&output, keepsTransparency ? "PNG" : "JPG", keepsTransparency ? -1 : 88)
+        || !output.commit()) {
+        throw std::runtime_error("Could not save the background image. The Pianomania file was not exported.");
+    }
+    return QString::fromLatin1(customPrefix) + name;
+}
+
+QUrl backgroundUrl(const QString& tag, const QString& storeDirectory)
+{
+    if (tag.startsWith(QLatin1String(stockPrefix))) {
+        const QString id = tag.mid(int(qstrlen(stockPrefix)));
+        for (const auto& stock : stockBackgrounds) {
+            if (id == QString::fromUtf8(stock.id)) {
+                initializeBackgroundResources();
+                return QUrl(QStringLiteral("qrc") + stockPath(id));
+            }
+        }
+        throw std::runtime_error("Unknown bundled background \"" + tag.toStdString() + "\"");
+    }
+    if (tag.startsWith(QLatin1String(customPrefix))) {
+        static const QRegularExpression storedName("^[0-9a-f]{64}\\.(jpg|png)$");
+        const QString name = tag.mid(int(qstrlen(customPrefix)));
+        if (!storedName.match(name).hasMatch()) {
+            throw std::runtime_error("Malformed background tag \"" + tag.toStdString() + "\"");
+        }
+        const QString path = QDir(storeDirectory).filePath(name);
+        if (!QFileInfo::exists(path)) {
+            throw std::runtime_error("The stored background " + path.toStdString() + " is missing");
+        }
+        return QUrl::fromLocalFile(path);
+    }
+    throw std::runtime_error("Malformed background tag \"" + tag.toStdString() + "\"");
 }
 }

@@ -52,6 +52,8 @@ qt_add_qml_module(project_qml
         internal/ScoresPage/recentscoresmodel.h
         internal/ScoresPage/scorespagemodel.cpp
         internal/ScoresPage/scorespagemodel.h
+        internal/ScoresPage/scorecardloader.cpp
+        internal/ScoresPage/scorecardloader.h
         internal/ScoresPage/scorethumbnailloader.cpp
         internal/ScoresPage/scorethumbnailloader.h
     QML_FILES
