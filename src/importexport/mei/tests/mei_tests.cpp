@@ -873,13 +873,14 @@ TEST_F(Mei_Tests, mei_export_pianomania_470_properties_survive_mscx_round_trip) 
     size_t tripletPulseCount = 0;
     size_t heldPitchCurveCount = 0;
     size_t shakeNoteCount = 0;
-    size_t rightHandNoteCount = 0;
-    size_t rightHandRestCount = 0;
+    // A part's only staff defaults to the right hand, so the fixture stores the left hand on one note and one rest.
+    size_t leftHandNoteCount = 0;
+    size_t leftHandRestCount = 0;
     roundTrippedScore->scanElements([&](EngravingItem* item) {
         if (item->isRest()) {
             const Rest* rest = toRest(item);
-            rightHandRestCount += rest->pianomaniaHand()
-                == static_cast<int>(Note::PianomaniaHand::Right) ? 1 : 0;
+            leftHandRestCount += rest->pianomaniaHand()
+                == static_cast<int>(Note::PianomaniaHand::Left) ? 1 : 0;
             return;
         }
         if (!item->isNote()) {
@@ -894,7 +895,7 @@ TEST_F(Mei_Tests, mei_export_pianomania_470_properties_survive_mscx_round_trip) 
         tripletPulseCount += note->pianomaniaHeldNotePulseTriplet() ? 1 : 0;
         heldPitchCurveCount += note->pianomaniaHeldNotePitchCurve().empty() ? 0 : 1;
         shakeNoteCount += note->pianomaniaShakeNote() ? 1 : 0;
-        rightHandNoteCount += note->pianomaniaHand() == Note::PianomaniaHand::Right ? 1 : 0;
+        leftHandNoteCount += note->pianomaniaHand() == Note::PianomaniaHand::Left ? 1 : 0;
     });
     EXPECT_EQ(heldNoteCount, 3u);
     EXPECT_EQ(pulsingNoteCount, 2u);
@@ -902,8 +903,8 @@ TEST_F(Mei_Tests, mei_export_pianomania_470_properties_survive_mscx_round_trip) 
     EXPECT_EQ(tripletPulseCount, 1u);
     EXPECT_EQ(heldPitchCurveCount, 1u);
     EXPECT_EQ(shakeNoteCount, 1u);
-    EXPECT_EQ(rightHandNoteCount, 1u);
-    EXPECT_EQ(rightHandRestCount, 1u);
+    EXPECT_EQ(leftHandNoteCount, 1u);
+    EXPECT_EQ(leftHandRestCount, 1u);
 
     const auto spanners = roundTrippedScore->spannerMap().findOverlapping(
         0, roundTrippedScore->endTick().ticks());
@@ -949,11 +950,12 @@ TEST_F(Mei_Tests, mei_export_pianomania_470_properties_survive_mscx_round_trip) 
     EXPECT_FALSE(xmlAttributeValue(regularNoteTags[3], "heldPulse").has_value());
     EXPECT_FALSE(xmlAttributeValue(regularNoteTags[3], "heldPulseTriplet").has_value());
     EXPECT_NE(meiText.find("shake=\"true\""), std::string::npos);
-    EXPECT_NE(meiText.find("hand=\"right\""), std::string::npos);
+    EXPECT_EQ(xmlAttributeValue(regularNoteTags[0], "hand"), "left");
+    EXPECT_EQ(xmlAttributeValue(regularNoteTags[1], "hand"), "right");
     EXPECT_NE(meiText.find("type=\"pm-rubato-zone\""), std::string::npos);
     const std::vector<std::string> restTags = collectStartTags(meiText, "rest");
     EXPECT_TRUE(std::any_of(restTags.cbegin(), restTags.cend(), [](const std::string& tag) {
-        return tag.find("hand=\"right\"") != std::string::npos;
+        return tag.find("hand=\"left\"") != std::string::npos;
     }));
 }
 

@@ -436,19 +436,10 @@ void Rest::setTrack(track_idx_t val)
 
 void Rest::assignPianomaniaHandFromStaff()
 {
-    if (!staff() || !staff()->part()) {
-        return;
+    const Note::PianomaniaHand hand = Note::pianomaniaHandForStaff(staff());
+    if (hand != Note::PianomaniaHand::Undefined) {
+        m_pianomaniaHand = static_cast<int>(hand);
     }
-
-    const std::vector<Staff*>& partStaves = staff()->part()->staves();
-    if (partStaves.empty()) {
-        return;
-    }
-
-    const Note::PianomaniaHand hand = partStaves.back() == staff()
-        ? Note::PianomaniaHand::Left
-        : Note::PianomaniaHand::Right;
-    m_pianomaniaHand = static_cast<int>(hand);
 }
 
 //---------------------------------------------------------

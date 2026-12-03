@@ -2349,18 +2349,26 @@ void Note::setTrack(track_idx_t val)
     }
 }
 
+Note::PianomaniaHand Note::pianomaniaHandForStaff(const Staff* staff)
+{
+    if (!staff || !staff->part()) {
+        return PianomaniaHand::Undefined;
+    }
+
+    const std::vector<Staff*>& partStaves = staff->part()->staves();
+    if (partStaves.empty()) {
+        return PianomaniaHand::Undefined;
+    }
+
+    return partStaves.size() > 1 && partStaves.back() == staff ? PianomaniaHand::Left : PianomaniaHand::Right;
+}
+
 void Note::assignPianomaniaHandFromStaff()
 {
-    if (!staff() || !staff()->part()) {
-        return;
+    const PianomaniaHand hand = pianomaniaHandForStaff(staff());
+    if (hand != PianomaniaHand::Undefined) {
+        m_pianomaniaHand = hand;
     }
-
-    const std::vector<Staff*>& partStaves = staff()->part()->staves();
-    if (partStaves.empty()) {
-        return;
-    }
-
-    m_pianomaniaHand = partStaves.back() == staff() ? PianomaniaHand::Left : PianomaniaHand::Right;
 }
 
 //---------------------------------------------------------

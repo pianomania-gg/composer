@@ -62,7 +62,7 @@
                 <point scoreTick="120" pitchCents="-200" slopeCentsPerQuarter="-960"/>
                 <point scoreTick="480" pitchCents="-1200" slopeCentsPerQuarter="-1733"/>
                 </pianomaniaHeldNotePitchCurve>
-              <pianomaniaHand>2</pianomaniaHand>
+              <pianomaniaHand>1</pianomaniaHand>
               </Note>
             </Chord>
           <Chord>
@@ -85,7 +85,7 @@
             </Chord>
           <Rest>
             <durationType>quarter</durationType>
-            <pianomaniaHand>2</pianomaniaHand>
+            <pianomaniaHand>1</pianomaniaHand>
             </Rest>
           </voice>
         </Measure>
