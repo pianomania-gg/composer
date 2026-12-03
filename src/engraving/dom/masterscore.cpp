@@ -103,8 +103,10 @@ MasterScore::MasterScore(const muse::modularity::ContextPtr& iocCtx, const MStyl
 
 MasterScore::~MasterScore()
 {
-    if (m_project.lock()) {
-        m_project.lock()->m_masterScore = nullptr;
+    // A clone() shares its source's project link without becoming the project's score,
+    // so only the project's own score may clear the project's pointer.
+    if (const std::shared_ptr<EngravingProject> project = m_project.lock(); project && project->m_masterScore == this) {
+        project->m_masterScore = nullptr;
     }
 
     delete m_expandedRepeatList;
