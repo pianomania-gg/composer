@@ -38,5 +38,6 @@ public:
     void clearRecentFiles() override;
 
     muse::async::Promise<QPixmap> thumbnail(const muse::io::path_t& filePath) const override;
+    muse::async::Promise<RecentScoreCard> scoreCard(const muse::io::path_t& filePath) const override;
 };
 }

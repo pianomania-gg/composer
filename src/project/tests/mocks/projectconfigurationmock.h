@@ -31,6 +31,7 @@ class ProjectConfigurationMock : public project::IProjectConfiguration
 {
 public:
     MOCK_METHOD(muse::io::path_t, recentFilesJsonPath, (), (const, override));
+    MOCK_METHOD(muse::io::path_t, composerBackgroundsPath, (), (const, override));
     MOCK_METHOD(muse::ByteArray, compatRecentFilesData, (), (const, override));
 
     MOCK_METHOD(muse::io::path_t, myFirstProjectPath, (), (const, override));

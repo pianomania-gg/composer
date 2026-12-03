@@ -50,6 +50,7 @@ public:
     void init();
 
     muse::io::path_t recentFilesJsonPath() const override;
+    muse::io::path_t composerBackgroundsPath() const override;
     muse::ByteArray compatRecentFilesData() const override;
 
     muse::io::path_t myFirstProjectPath() const override;

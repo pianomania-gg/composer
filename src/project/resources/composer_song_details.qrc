@@ -3,6 +3,8 @@
         <file alias="Inter-Regular.ttf">song-details/Inter-Regular.ttf</file>
         <file alias="Inter-Medium.ttf">song-details/Inter-Medium.ttf</file>
         <file alias="BarlowCondensed-ExtraBoldItalic.ttf">song-details/BarlowCondensed-ExtraBoldItalic.ttf</file>
+        <file alias="Inter-BlackItalic.ttf">song-details/Inter-BlackItalic.ttf</file>
+        <file alias="Hybrid-Medium.ttf">song-details/Hybrid-Medium.ttf</file>
         <file alias="Inter-OFL.txt">song-details/Inter-OFL.txt</file>
         <file alias="Barlow-OFL.txt">song-details/Barlow-OFL.txt</file>
         <file alias="check.svg">song-details/check.svg</file>

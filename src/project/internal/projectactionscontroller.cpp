@@ -1229,6 +1229,8 @@ void ProjectActionsController::exportComposer()
         add(1, "song.mei"); add(2, "song.mid"); add(4, "manifest.json");
         if (result.val.repeatInfo.hasRepeats) add(3, "song-repeats.mid");
         sections.append({5, selection->background.fileName, selection->background.bytes});
+        const QString backgroundTag = composer::storeBackground(selection->background,
+                                                                configuration()->composerBackgroundsPath().toQString());
         QString hash = composer::meiHash(sections);
         QByteArray license = composer::license(hash, parent);
         composer::validateLicense(license, composer::currentUid(), hash);
@@ -1239,6 +1241,13 @@ void ProjectActionsController::exportComposer()
         if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
             throw std::runtime_error("Could not save the Pianomania file. The previous file was preserved.");
         settings.setValue("composer/exportDirectory", QFileInfo(destination).absolutePath());
+        // Home shows each score over the background it was last exported with.
+        const auto project = currentNotationProject();
+        auto meta = project->metaInfo();
+        if (meta.additionalTags.value(composer::BackgroundTag).toString() != backgroundTag) {
+            meta.additionalTags[composer::BackgroundTag] = backgroundTag;
+            project->setMetaInfo(meta, true);
+        }
         QMessageBox saved(QMessageBox::Information, "Pianomania Composer",
                           "Your Pianomania file was exported successfully.", QMessageBox::Ok, parent);
         saved.setInformativeText("Saved to:\n" + QDir::toNativeSeparators(destination)

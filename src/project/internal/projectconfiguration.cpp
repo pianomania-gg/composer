@@ -149,6 +149,11 @@ muse::io::path_t ProjectConfiguration::recentFilesJsonPath() const
     return globalConfiguration()->userAppDataPath().appendingComponent("recent_files.json");
 }
 
+muse::io::path_t ProjectConfiguration::composerBackgroundsPath() const
+{
+    return globalConfiguration()->userAppDataPath().appendingComponent("composer_backgrounds");
+}
+
 ByteArray ProjectConfiguration::compatRecentFilesData() const
 {
     std::string data = settings()->value(COMPAT_RECENT_FILES_DATA).toString();

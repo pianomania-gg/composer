@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <QtTest>
 #include <QAccessible>
+#include <QBuffer>
+#include <QDir>
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -44,6 +46,7 @@ private slots:
         QVERIFY(result);
         QCOMPARE(result->background.fileName, QString("cover.jpg"));
         QCOMPARE(result->background.bytes, readBackground(":/composer/backgrounds/windmill.jpg").bytes);
+        QCOMPARE(result->background.stockId, QString("windmill"));
         QCOMPARE(result->destination, temp.filePath("song.pm"));
         for (const auto& id : {"courtyard", "windmill", "library", "river"}) {
             QVERIFY(!readBackground(QString(":/composer/backgrounds/%1.jpg").arg(id)).bytes.isEmpty());
@@ -138,6 +141,7 @@ private slots:
         QVERIFY(result);
         QCOMPARE(result->background.bytes, readBackground(path).bytes);
         QCOMPARE(result->background.fileName, QString("cover.png"));
+        QVERIFY(result->background.stockId.isEmpty());
     }
 
     // Test value: Protects the actual export path when users omit the extension or cancel destination changes.
@@ -207,6 +211,65 @@ private slots:
         corrupt.write("not an image");
         corrupt.close();
         QVERIFY_THROWS_EXCEPTION(std::runtime_error, readBackground(path));
+    }
+
+    // Test value: Protects the painting Home shows behind each score: bundled paintings are named, chosen images are kept once.
+    void storesExportBackground()
+    {
+        QTemporaryDir temp;
+        const QString store = temp.filePath("composer_backgrounds");
+        BackgroundSelection river = readBackground(":/composer/backgrounds/river.jpg");
+        river.stockId = "river";
+        QCOMPARE(storeBackground(river, store), QString("stock:river"));
+        QVERIFY(!QFileInfo::exists(store));
+        QCOMPARE(backgroundUrl("stock:river", store), QUrl("qrc:/composer/backgrounds/river.jpg"));
+
+        QImage wide(3000, 1000, QImage::Format_RGB32);
+        wide.fill(Qt::darkGreen);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(wide.save(&buffer, "PNG"));
+        const BackgroundSelection chosen{bytes, "cover.png", {}};
+        const QString tag = storeBackground(chosen, store);
+        QVERIFY(tag.startsWith("custom:") && tag.endsWith(".jpg"));
+        QCOMPARE(storeBackground(chosen, store), tag);
+        QCOMPARE(QDir(store).entryList(QDir::Files).size(), 1);
+        const QUrl url = backgroundUrl(tag, store);
+        QVERIFY(url.isLocalFile());
+        QCOMPARE(QImage(url.toLocalFile()).size(), QSize(2560, 853));
+
+        QImage clear(64, 32, QImage::Format_ARGB32);
+        clear.fill(Qt::transparent);
+        QByteArray clearBytes;
+        QBuffer clearBuffer(&clearBytes);
+        QVERIFY(clearBuffer.open(QIODevice::WriteOnly));
+        QVERIFY(clear.save(&clearBuffer, "PNG"));
+        const QString clearTag = storeBackground({clearBytes, "cover.png", {}}, store);
+        QVERIFY(clearTag.endsWith(".png"));
+        QVERIFY(QImage(backgroundUrl(clearTag, store).toLocalFile()).hasAlphaChannel());
+
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, storeBackground({"not an image", "cover.jpg", {}}, store));
+    }
+
+    // Test value: Detects a score tag naming no painting being shown as if it had none at the Home row boundary.
+    void rejectsUnresolvableBackgroundTags()
+    {
+        QTemporaryDir temp;
+        const QString store = temp.filePath("composer_backgrounds");
+        QImage image(16, 9, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(image.save(&buffer, "JPG"));
+        const QString tag = storeBackground({bytes, "cover.jpg", {}}, store);
+        QVERIFY(backgroundUrl(tag, store).isLocalFile());
+        QVERIFY(QFile::remove(QDir(store).filePath(tag.mid(int(qstrlen("custom:"))))));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, backgroundUrl(tag, store));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, backgroundUrl("stock:attic", store));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, backgroundUrl("custom:../score.jpg", store));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, backgroundUrl("river.jpg", store));
     }
 
     // Test value: Detects oversized artwork reaching decode at the bounded image input boundary.

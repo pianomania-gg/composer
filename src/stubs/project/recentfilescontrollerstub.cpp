@@ -53,3 +53,10 @@ muse::async::Promise<QPixmap> RecentFilesControllerStub::thumbnail(const muse::i
         return reject(int(muse::Ret::Code::UnknownError), "stub");
     });
 }
+
+muse::async::Promise<RecentScoreCard> RecentFilesControllerStub::scoreCard(const muse::io::path_t&) const
+{
+    return muse::async::Promise<RecentScoreCard>([](auto /*resolve*/, auto reject) {
+        return reject(int(muse::Ret::Code::UnknownError), "stub");
+    });
+}

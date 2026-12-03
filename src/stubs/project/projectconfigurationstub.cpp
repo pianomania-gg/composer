@@ -28,6 +28,11 @@ muse::io::path_t ProjectConfigurationStub::recentFilesJsonPath() const
     return muse::io::path_t();
 }
 
+muse::io::path_t ProjectConfigurationStub::composerBackgroundsPath() const
+{
+    return muse::io::path_t();
+}
+
 muse::ByteArray ProjectConfigurationStub::compatRecentFilesData() const
 {
     return {};

@@ -43,6 +43,7 @@ public:
     virtual ~IProjectConfiguration() = default;
 
     virtual muse::io::path_t recentFilesJsonPath() const = 0;
+    virtual muse::io::path_t composerBackgroundsPath() const = 0;
     virtual muse::ByteArray compatRecentFilesData() const = 0;
 
     virtual muse::io::path_t myFirstProjectPath() const = 0;
