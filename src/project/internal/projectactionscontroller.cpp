@@ -35,6 +35,9 @@
 #include "composerbackgrounddialog.h"
 #include "composersongdetails.h"
 #include "composersession.h"
+#ifdef Q_OS_MACOS
+#include "platform/macos/pianomaniagame.h"
+#endif
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -1255,10 +1258,23 @@ void ProjectActionsController::exportComposer()
         saved.setTextFormat(Qt::PlainText);
 #ifdef Q_OS_MACOS
         auto* reveal = saved.addButton(QMessageBox::tr("Reveal in Finder"), QMessageBox::ActionRole);
+        // The game imports the song and opens it in Song Select, so the player never browses for the file.
+        QPushButton* openInGame = nullptr;
+        if (composer::pianomaniaGameCanOpenSong(destination)) {
+            openInGame = saved.addButton(QMessageBox::tr("Open in Pianomania"), QMessageBox::AcceptRole);
+            saved.setDefaultButton(openInGame);
+        }
 #else
         auto* reveal = saved.addButton(QMessageBox::tr("Show in Folder"), QMessageBox::ActionRole);
 #endif
         saved.exec();
+#ifdef Q_OS_MACOS
+        if (openInGame && saved.clickedButton() == openInGame) {
+            composer::openSongInPianomaniaGame(destination, [](const QString& failure) {
+                if (!failure.isEmpty()) QMessageBox::warning(QApplication::activeWindow(), "Pianomania Composer", failure);
+            });
+        }
+#endif
         if (saved.clickedButton() == reveal) {
             const Ret result = interactive()->revealInFileBrowser(destination);
             if (!result) QMessageBox::warning(parent, "Pianomania Composer", QString::fromStdString(result.text()));
