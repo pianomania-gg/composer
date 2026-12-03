@@ -42,12 +42,12 @@ private slots:
             next->click();
             next->click();
         });
-        auto result = chooseExport(nullptr, temp.filePath("song.pm"));
+        auto result = chooseExport(nullptr, temp.filePath("song.piano"));
         QVERIFY(result);
         QCOMPARE(result->background.fileName, QString("cover.jpg"));
         QCOMPARE(result->background.bytes, readBackground(":/composer/backgrounds/windmill.jpg").bytes);
         QCOMPARE(result->background.stockId, QString("windmill"));
-        QCOMPARE(result->destination, temp.filePath("song.pm"));
+        QCOMPARE(result->destination, temp.filePath("song.piano"));
         for (const auto& id : {"courtyard", "windmill", "library", "river"}) {
             QVERIFY(!readBackground(QString(":/composer/backgrounds/%1.jpg").arg(id)).bytes.isEmpty());
         }
@@ -75,7 +75,7 @@ private slots:
             next->click();
             next->click();
         });
-        auto result = chooseExport(nullptr, temp.filePath("river.pm"));
+        auto result = chooseExport(nullptr, temp.filePath("river.piano"));
         QVERIFY(result);
         QCOMPARE(result->background.bytes, readBackground(":/composer/backgrounds/river.jpg").bytes);
     }
@@ -86,7 +86,7 @@ private slots:
         QTimer::singleShot(0, [] {
             qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
         });
-        QVERIFY(!chooseExport(nullptr, "cancelled.pm"));
+        QVERIFY(!chooseExport(nullptr, "cancelled.piano"));
     }
 
     // Test value: Catches cancelled save steps accidentally proceeding to package generation.
@@ -97,7 +97,7 @@ private slots:
             dialog->findChild<QPushButton*>("continueExport")->click();
             dialog->reject();
         });
-        QVERIFY(!chooseExport(nullptr, "cancelled.pm"));
+        QVERIFY(!chooseExport(nullptr, "cancelled.piano"));
     }
 
     // Test value: Protects custom artwork bytes and selection across native-picker cancellation and invalid input.
@@ -137,17 +137,19 @@ private slots:
             next->click();
             next->click();
         });
-        auto result = chooseExport(nullptr, temp.filePath("custom.pm"));
+        auto result = chooseExport(nullptr, temp.filePath("custom.piano"));
         QVERIFY(result);
         QCOMPARE(result->background.bytes, readBackground(path).bytes);
         QCOMPARE(result->background.fileName, QString("cover.png"));
         QVERIFY(result->background.stockId.isEmpty());
     }
 
-    // Test value: Protects the actual export path when users omit the extension or cancel destination changes.
+    // Test value: Protects the actual export path, save filter, and .piano normalization across chooser outcomes.
     void saveDestination()
     {
         QTemporaryDir temp;
+        QStringList observedFilters;
+        QString observedSuffix;
         QTimer::singleShot(0, [&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             auto* next = dialog->findChild<QPushButton*>("continueExport");
@@ -156,6 +158,8 @@ private slots:
             QTimer::singleShot(0, [&] {
                 auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
                 QVERIFY(picker);
+                observedFilters = picker->nameFilters();
+                observedSuffix = picker->defaultSuffix();
                 picker->selectFile(temp.filePath("renamed"));
                 QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
             });
@@ -164,28 +168,53 @@ private slots:
             browse->click();
             next->click();
         });
-        auto result = chooseExport(nullptr, temp.filePath("song.pm"));
+        auto result = chooseExport(nullptr, temp.filePath("song.piano"));
         QVERIFY(result);
-        QCOMPARE(result->destination, temp.filePath("renamed.pm"));
+        QCOMPARE(observedFilters, QStringList{"Pianomania file (*.piano)"});
+        QCOMPARE(observedSuffix, QString("piano"));
+        QCOMPARE(result->destination, temp.filePath("renamed.piano"));
         QVERIFY(!QFileInfo::exists(result->destination));
+
+        // Case-insensitive .PIANO must not append a duplicate .piano extension.
+        QTimer::singleShot(0, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            auto* next = dialog->findChild<QPushButton*>("continueExport");
+            next->click();
+            auto* browse = dialog->findChild<QPushButton*>("chooseExportDestination");
+            QTimer::singleShot(0, [&] {
+                auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                QVERIFY(picker);
+                picker->selectFile(temp.filePath("UPPER.PIANO"));
+                QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
+            });
+            browse->click();
+            next->click();
+        });
+        auto upperResult = chooseExport(nullptr, temp.filePath("song.piano"));
+        QVERIFY(upperResult);
+        QCOMPARE(upperResult->destination, temp.filePath("UPPER.PIANO"));
     }
 
     // Test value: Protects existing packages when the final overwrite flow is cancelled.
     void cancelledOverwrite()
     {
         QTemporaryDir temp;
-        const auto path = temp.filePath("existing.pm");
+        const auto path = temp.filePath("existing.piano");
         QFile previous(path);
         QVERIFY(previous.open(QIODevice::WriteOnly));
         previous.write("previous package");
         previous.close();
+        QStringList confirmFilters;
+        QString confirmSuffix;
         QTimer::singleShot(0, [&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             auto* next = dialog->findChild<QPushButton*>("continueExport");
             next->click();
-            QTimer::singleShot(0, [] {
+            QTimer::singleShot(0, [&] {
                 auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
                 QVERIFY(picker);
+                confirmFilters = picker->nameFilters();
+                confirmSuffix = picker->defaultSuffix();
                 picker->reject();
             });
             next->click();
@@ -193,6 +222,8 @@ private slots:
             dialog->reject();
         });
         QVERIFY(!chooseExport(nullptr, path));
+        QCOMPARE(confirmFilters, QStringList{"Pianomania file (*.piano)"});
+        QCOMPARE(confirmSuffix, QString("piano"));
         QVERIFY(previous.open(QIODevice::ReadOnly));
         QCOMPARE(previous.readAll(), QByteArray("previous package"));
     }

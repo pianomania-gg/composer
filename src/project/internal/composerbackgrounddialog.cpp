@@ -47,6 +47,9 @@ constexpr auto customPrefix = "custom:";
 // Home shows a background across a full-width row, so a stored copy keeps enough width for a Retina window.
 constexpr int storedBackgroundWidth = 2560;
 constexpr auto backgroundDirectoryKey = "composer/backgroundDirectory";
+constexpr auto pianoFileExtension = ".piano";
+constexpr auto pianoFileSuffix = "piano";
+constexpr auto pianoFileFilter = "Pianomania file (*.piano)";
 
 QString stockPath(const QString& id)
 {
@@ -244,14 +247,14 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         }
     });
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
-        QFileDialog picker(&dialog, "Choose save location…", destination->text(), "Pianomania file (*.pm)");
+        QFileDialog picker(&dialog, "Choose save location…", destination->text(), pianoFileFilter);
         picker.setAcceptMode(QFileDialog::AcceptSave);
-        picker.setDefaultSuffix("pm");
+        picker.setDefaultSuffix(pianoFileSuffix);
         // Confirm at Export, including when the prefilled destination already exists.
         picker.setOption(QFileDialog::DontConfirmOverwrite);
         if (picker.exec() != QDialog::Accepted) return;
         QString path = picker.selectedFiles().first();
-        if (!path.endsWith(".pm", Qt::CaseInsensitive)) path += ".pm";
+        if (!path.endsWith(pianoFileExtension, Qt::CaseInsensitive)) path += pianoFileExtension;
         destination->setText(QDir::toNativeSeparators(path));
     });
     QObject::connect(back, &QPushButton::clicked, &dialog, [&] {
@@ -278,14 +281,14 @@ std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& sugg
         if (path.isEmpty()) return;
         // Let the native save dialog own overwrite wording and confirmation.
         if (QFileInfo::exists(path)) {
-            QFileDialog confirm(&dialog, "Choose save location…", path, "Pianomania file (*.pm)");
+            QFileDialog confirm(&dialog, "Choose save location…", path, pianoFileFilter);
             confirm.setAcceptMode(QFileDialog::AcceptSave);
-            confirm.setDefaultSuffix("pm");
+            confirm.setDefaultSuffix(pianoFileSuffix);
             if (confirm.exec() != QDialog::Accepted) return;
             QString confirmed = confirm.selectedFiles().first();
             // Reopen with the normalized extension so overwrite checks target the actual file.
-            if (!confirmed.endsWith(".pm", Qt::CaseInsensitive)) {
-                destination->setText(QDir::toNativeSeparators(confirmed + ".pm"));
+            if (!confirmed.endsWith(pianoFileExtension, Qt::CaseInsensitive)) {
+                destination->setText(QDir::toNativeSeparators(confirmed + pianoFileExtension));
                 return;
             }
             destination->setText(QDir::toNativeSeparators(confirmed));

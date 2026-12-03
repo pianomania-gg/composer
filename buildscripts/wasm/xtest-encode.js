@@ -1,6 +1,6 @@
-// Cross-language parity helper: encode a deterministic .pm with pm-format.js and
+// Cross-language parity helper: encode a deterministic .piano with pm-format.js and
 // print a per-section summary (name|type|len|bytesum) that the C# decoder must
-// reproduce. Usage: node xtest-encode.js <out.pm>
+// reproduce. Usage: node xtest-encode.js <out.piano>
 'use strict';
 const fs = require('fs');
 const path = require('path');

@@ -111,10 +111,10 @@ target_sources(project PRIVATE
 
 if (OS_IS_MAC)
     target_sources(project PRIVATE
+        internal/platform/pianomaniagame.h
         internal/platform/macos/macosrecentfilescontroller.mm
         internal/platform/macos/macosrecentfilescontroller.h
         internal/platform/macos/pianomaniagame.mm
-        internal/platform/macos/pianomaniagame.h
     )
     # Don't mix C++ and Objective-C++ in Unity Build
     set_source_files_properties(
@@ -126,8 +126,15 @@ if (OS_IS_MAC)
     )
 elseif (OS_IS_WIN)
     target_sources(project PRIVATE
+        internal/platform/pianomaniagame.h
         internal/platform/windows/windowsrecentfilescontroller.cpp
         internal/platform/windows/windowsrecentfilescontroller.h
+        internal/platform/windows/pianomaniagame.cpp
+    )
+    set_source_files_properties(
+        internal/platform/windows/pianomaniagame.cpp
+        PROPERTIES
+        SKIP_UNITY_BUILD_INCLUSION ON
     )
 endif()
 
@@ -145,7 +152,7 @@ target_link_libraries(project PRIVATE iex_midi iex_mei)
 target_link_libraries(project PRIVATE Qt::Network Qt::Widgets)
 target_link_libraries(project PRIVATE Qt::Qml)
 if(WIN32)
-    target_link_libraries(project PRIVATE Advapi32)
+    target_link_libraries(project PRIVATE Advapi32 shlwapi shell32)
 elseif(APPLE)
     target_link_libraries(project PRIVATE "-framework Security")
 endif()
