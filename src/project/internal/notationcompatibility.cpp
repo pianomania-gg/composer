@@ -156,6 +156,8 @@ struct XmlItem {
     QJsonObject attributes;
     QJsonObject location;
     int parent = -1;
+    // For a measure: the number Composer shows for it, offsets included.
+    QString displayedNumber;
 };
 // Match the placed single-segment display contract; stage acceptance stays unverified.
 QString glissandoDisplayOmission(const QList<XmlItem>& items, int index,
@@ -497,7 +499,7 @@ QJsonObject locationInMeasure(const QList<XmlItem>& items, int index)
     for (int next = index + 1; next < items.size(); ++next) {
         if (items[next].name != "measure") continue;
         location["measureId"] = items[next].attributes["{http://www.w3.org/XML/1998/namespace}id"];
-        location["displayedMeasureNumber"] = items[next].attributes["n"];
+        location["displayedMeasureNumber"] = items[next].displayedNumber;
         break;
     }
     return location;
@@ -834,6 +836,7 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
     QList<XmlItem> items;
     QList<int> stack;
     QHash<QString, int> byId;
+    int lastMeasureNumber = 0;
     QXmlStreamReader reader(mei);
     while (!reader.atEnd()) {
         reader.readNext();
@@ -845,13 +848,20 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
                     : "{" + attribute.namespaceUri().toString() + "}" + attribute.name().toString();
                 item.attributes[key] = attribute.value().toString();
             }
+            if (item.name == "measure") {
+                // Composer writes no @n on an irregular measure (a pickup). It shows the number after the previous one.
+                bool numbered = false;
+                const int number = item.attributes["n"].toString().toInt(&numbered);
+                lastMeasureNumber = numbered ? number : lastMeasureNumber + 1;
+                item.displayedNumber = QString::number(lastMeasureNumber);
+            }
             QString id = item.attributes["{http://www.w3.org/XML/1998/namespace}id"].toString();
             item.location = {{"itemIdentity", id.isEmpty() ? "mei:" + QString::number(items.size()) : id},
                              {"inventoryOrdinal", int(items.size())}, {"anchorIds", QJsonArray()}, {"attributes", item.attributes}};
             for (int ancestor = item.parent; ancestor >= 0; ancestor = items[ancestor].parent) {
                 if (items[ancestor].name == "measure") {
                     item.location["measureId"] = items[ancestor].attributes["{http://www.w3.org/XML/1998/namespace}id"];
-                    item.location["displayedMeasureNumber"] = items[ancestor].attributes["n"];
+                    item.location["displayedMeasureNumber"] = items[ancestor].displayedNumber;
                 }
                 if (items[ancestor].name == "staff") item.location["staffId"] = items[ancestor].attributes["n"];
                 if (items[ancestor].name == "layer") item.location["voice"] = items[ancestor].attributes["n"];
@@ -1270,6 +1280,24 @@ bool lossCoversProduct(const QJsonObject& report, const QJsonObject& row, const 
     return hasRelevantUse;
 }
 
+// " in bar 3", " in bars 3 and 7" or " in bars 3, 7 and 12" for a finding's measures, or empty when it has none.
+QString inBars(const QJsonObject& row)
+{
+    QList<int> bars;
+    for (const QJsonValue& entry : row["locations"].toArray()) {
+        bool valid = false;
+        const int bar = entry.toObject()["displayedMeasureNumber"].toString().toInt(&valid);
+        if (valid && bar > 0 && !bars.contains(bar)) bars.append(bar);
+    }
+    std::sort(bars.begin(), bars.end());
+    if (bars.isEmpty()) return QString();
+    if (bars.size() == 1) return QString(" in bar %1").arg(bars.first());
+    QStringList numbers;
+    for (int bar : bars) numbers.append(QString::number(bar));
+    const QString last = numbers.takeLast();
+    return QString(" in bars %1 and %2").arg(numbers.join(", "), last);
+}
+
 MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
 {
     MusicianIssue issue;
@@ -1280,30 +1308,32 @@ MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
     if (issue.fatal) {
         issue.consequence = reason;
         const QString variant = row["variant"].toString();
+        // Each sentence stands alone: the cause, where it is, then the fix.
+        const QString where = inBars(row);
         if (feature == "piano-range") {
             issue.title = "Notes outside the piano";
-            issue.explanation = "Pianomania plays the 88 piano keys, A0 to C8. Move these notes into that range or delete them.";
+            issue.explanation = QString("Pianomania can’t play the notes above C8 or below A0%1: move them into the piano’s range or remove them.").arg(where);
         } else if (feature == "transposing-instrument") {
             issue.title = "Transposing instrument";
-            issue.explanation = QString("%1 reads in a different key from the piano. Change the instrument to Piano in the Instruments panel.")
-                                .arg(variant.isEmpty() ? QString("This part") : variant);
+            issue.explanation = QString("Pianomania can’t play %1, because it sounds in a different key from how it’s written: change it to Piano in the Instruments panel.")
+                                .arg(variant.isEmpty() ? QString("this part") : variant);
         } else if (feature == "clef") {
             issue.title = "Clefs";
-            issue.explanation = "Pianomania reads treble, bass and C clefs. Change this clef to one of them.";
+            issue.explanation = QString("Pianomania can’t read the clef%1: change it to a treble, bass or C clef.").arg(where);
         } else if (feature == "repeat-navigation") {
             const QString jump = variant.section('|', 0, 0);
             const QString missing = variant.section('|', 1);
             issue.title = jump;
-            issue.explanation = missing == "segno" ? QString("A %1 goes back to a segno earlier in the score. Add a segno where the music returns to.").arg(jump)
-                : missing == "fine" ? QString("A %1 ends at a Fine. Add a Fine where the music ends.").arg(jump)
-                : missing == "to-coda" ? QString("A %1 leaves for the coda at a To Coda. Add a To Coda where the music leaves.").arg(jump)
-                : QString("A %1 ends with a Coda after it. Add a Coda where the coda starts.").arg(jump);
+            issue.explanation = missing == "segno" ? QString("The %1%2 has no segno to go back to: add a segno where the music repeats from.").arg(jump, where)
+                : missing == "fine" ? QString("The %1%2 has no Fine to end at: add a Fine where the music ends.").arg(jump, where)
+                : missing == "to-coda" ? QString("The %1%2 has no To Coda to leave from: add a To Coda where the music goes to the coda.").arg(jump, where)
+                : QString("The %1%2 has no Coda after it: add a Coda where the coda starts.").arg(jump, where);
         } else if (feature == "ornament-trill-tie") {
             issue.title = "Trills over ties";
-            issue.explanation = "Pianomania plays trills on untied notes. Remove this tie, or write the trilled note as one longer note.";
+            issue.explanation = QString("Pianomania can’t play a trill over a tied note%1: remove the tie, or write the trilled note as one longer note.").arg(where);
         } else if (feature == "piano-staff-topology" && variant == "top-staff-hidden") {
             issue.title = "Staff layout";
-            issue.explanation = "The score’s top staff is hidden. Show it in the Instruments panel.";
+            issue.explanation = "Pianomania can’t play this score while its top staff is hidden: show it in the Instruments panel.";
         } else if (reason == "malformed_xml") {
             issue.title = "Score file";
             issue.explanation = "The score file couldn’t be read. Try exporting it again.";

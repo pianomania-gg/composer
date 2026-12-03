@@ -162,12 +162,14 @@ TEST(NotationCompatibility, UnfinishedJumpsAreRefusedAtTheirBar)
     EXPECT_EQ(withoutSegno.bar, 3);
     EXPECT_EQ(withoutSegno.measureId, "m3");
     EXPECT_EQ(withoutSegno.title, "D.S. al Coda");
-    EXPECT_TRUE(withoutSegno.explanation.contains("Add a segno"));
+    EXPECT_EQ(withoutSegno.explanation,
+              QString("The D.S. al Coda in bar 3 has no segno to go back to: add a segno where the music repeats from."));
     // A segno after the D.S. is no place to go back to.
     EXPECT_EQ(refusal(measures({ "", toCoda, dalSegnoAlCoda, segno + coda })).bar, 3);
-    EXPECT_TRUE(refusal(measures({ "", "", daCapoAlFine })).explanation.contains("Add a Fine"));
-    EXPECT_TRUE(refusal(measures({ "", "", daCapoAlCoda, coda })).explanation.contains("Add a To Coda"));
-    EXPECT_TRUE(refusal(measures({ "", toCoda, daCapoAlCoda })).explanation.contains("Add a Coda"));
+    EXPECT_EQ(refusal(measures({ "", "", daCapoAlFine })).explanation,
+              QString("The D.C. al Fine in bar 3 has no Fine to end at: add a Fine where the music ends."));
+    EXPECT_TRUE(refusal(measures({ "", "", daCapoAlCoda, coda })).explanation.contains("in bar 3 has no To Coda to leave from: add a To Coda"));
+    EXPECT_TRUE(refusal(measures({ "", toCoda, daCapoAlCoda })).explanation.contains("in bar 3 has no Coda after it: add a Coda"));
     // The game reads a jump's words as well as its function.
     EXPECT_EQ(refusal(measures({ "", "<repeatMark xml:id='w1'>D.S. al Fine</repeatMark>" })).title, "D.S. al Fine");
 }
@@ -192,6 +194,31 @@ TEST(NotationCompatibility, ClefsTheGameCannotPlaceAreRefused)
     const QJsonObject midScore = analyze(measures({ "", "" }).replace("<note xml:id='n2'", "<clef shape='perc'/><note xml:id='n2'"));
     ASSERT_EQ(fatalProblems(midScore).size(), 1);
     EXPECT_EQ(fatalProblems(midScore).first().bar, 2);
+    EXPECT_EQ(fatalProblems(midScore).first().explanation,
+              QString("Pianomania can’t read the clef in bar 2: change it to a treble, bass or C clef."));
+}
+TEST(NotationCompatibility, PickupBarsAreNumberedAsComposerShowsThem)
+{
+    // Composer writes no @n on an irregular measure (a pickup); the bar after it is bar 1.
+    const auto withPickup = [](QByteArray mei) {
+        return mei.replace("<measure xml:id='m1' n='1'>", "<measure xml:id='m1'>")
+               .replace("<measure xml:id='m2' n='2'>", "<measure xml:id='m2' n='1'>")
+               .replace("<measure xml:id='m3' n='3'>", "<measure xml:id='m3' n='2'>");
+    };
+    const QByteArray percussion = "<clef shape='perc'/>";
+    const QJsonObject inPickup = analyze(withPickup(measures({ "", "", "" }).replace("<note xml:id='n1'", percussion + "<note xml:id='n1'")));
+    ASSERT_EQ(fatalProblems(inPickup).size(), 1);
+    EXPECT_EQ(fatalProblems(inPickup).first().bar, 1);
+    EXPECT_EQ(fatalProblems(inPickup).first().measureId, "m1");
+
+    QByteArray twoClefs = withPickup(measures({ "", "", "" }));
+    twoClefs.replace("<note xml:id='n2'", percussion + "<note xml:id='n2'").replace("<note xml:id='n3'", percussion + "<note xml:id='n3'");
+    const QList<FatalProblem> problems = fatalProblems(analyze(twoClefs));
+    ASSERT_EQ(problems.size(), 1);
+    EXPECT_EQ(problems.first().bar, 1);
+    EXPECT_EQ(problems.first().measureId, "m2");
+    EXPECT_EQ(problems.first().explanation,
+              QString("Pianomania can’t read the clef in bars 1 and 2: change it to a treble, bass or C clef."));
 }
 TEST(NotationCompatibility, TrillOverATieIsRefused)
 {
