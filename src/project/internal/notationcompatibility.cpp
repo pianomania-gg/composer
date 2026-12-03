@@ -1319,7 +1319,7 @@ MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
                                 .arg(variant.isEmpty() ? QString("this part") : variant);
         } else if (feature == "clef") {
             issue.title = "Clefs";
-            issue.explanation = QString("Pianomania can’t read the clef%1: change it to a treble, bass or C clef.").arg(where);
+            issue.explanation = QString("Pianomania can’t read the clef%1: change it to a treble clef or a bass clef.").arg(where);
         } else if (feature == "repeat-navigation") {
             const QString jump = variant.section('|', 0, 0);
             const QString missing = variant.section('|', 1);

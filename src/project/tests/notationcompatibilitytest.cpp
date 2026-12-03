@@ -195,7 +195,7 @@ TEST(NotationCompatibility, ClefsTheGameCannotPlaceAreRefused)
     ASSERT_EQ(fatalProblems(midScore).size(), 1);
     EXPECT_EQ(fatalProblems(midScore).first().bar, 2);
     EXPECT_EQ(fatalProblems(midScore).first().explanation,
-              QString("Pianomania can’t read the clef in bar 2: change it to a treble, bass or C clef."));
+              QString("Pianomania can’t read the clef in bar 2: change it to a treble clef or a bass clef."));
 }
 TEST(NotationCompatibility, PickupBarsAreNumberedAsComposerShowsThem)
 {
@@ -218,7 +218,7 @@ TEST(NotationCompatibility, PickupBarsAreNumberedAsComposerShowsThem)
     EXPECT_EQ(problems.first().bar, 1);
     EXPECT_EQ(problems.first().measureId, "m2");
     EXPECT_EQ(problems.first().explanation,
-              QString("Pianomania can’t read the clef in bars 1 and 2: change it to a treble, bass or C clef."));
+              QString("Pianomania can’t read the clef in bars 1 and 2: change it to a treble clef or a bass clef."));
 }
 TEST(NotationCompatibility, TrillOverATieIsRefused)
 {
