@@ -28,6 +28,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/mscmetareadertests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/composerlocalsavetest.cpp
     ${CMAKE_CURRENT_LIST_DIR}/pianomaniaexporttest.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/sessionrecoverytest.cpp
     ${CMAKE_CURRENT_LIST_DIR}/templatesrepositorytest.cpp
 )
 
@@ -52,5 +53,5 @@ target_include_directories(project_test PRIVATE ${PROJECT_SOURCE_DIR}/src/projec
 # runutests.sh sets GTEST_COLOR=1, so a colour escape sits between the tag and the
 # count. Skip whatever separates them instead of assuming a single space.
 set_tests_properties(project_test PROPERTIES
-    PASS_REGULAR_EXPRESSION "\\[  PASSED  \\][^0-9]*85 tests"
+    PASS_REGULAR_EXPRESSION "\\[  PASSED  \\][^0-9]*94 tests"
 )

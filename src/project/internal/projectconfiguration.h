@@ -128,6 +128,7 @@ public:
     bool hasAskedAlsoShareAudioCom() const override;
     void setHasAskedAlsoShareAudioCom(bool has) override;
 
+    muse::io::path_t unsavedProjectsPath() const override;
     muse::io::path_t newProjectTemporaryPath() const override;
 
     bool isAccessibleEnabled() const override;
@@ -176,6 +177,9 @@ private:
 
     muse::async::Channel<muse::io::path_t> m_userTemplatesPathChanged;
     muse::async::Channel<muse::io::path_t> m_userScoresPathChanged;
+
+    //! This window's never-saved score file name, unique to this process
+    std::string m_newProjectFileName;
 
     int m_homeScoresPageTabIndex = 0;
     muse::async::Notification m_homeScoresPageTabIndexChanged;

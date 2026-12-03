@@ -108,6 +108,7 @@ public:
     MOCK_METHOD(bool, hasAskedAlsoShareAudioCom, (), (const, override));
     MOCK_METHOD(void, setHasAskedAlsoShareAudioCom, (bool), (override));
 
+    MOCK_METHOD(muse::io::path_t, unsavedProjectsPath, (), (const, override));
     MOCK_METHOD(muse::io::path_t, newProjectTemporaryPath, (), (const, override));
 
     MOCK_METHOD(bool, isAccessibleEnabled, (), (const, override));

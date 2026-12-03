@@ -22,11 +22,28 @@
 #ifndef MU_PROJECT_IPROJECTAUTOSAVER_H
 #define MU_PROJECT_IPROJECTAUTOSAVER_H
 
+#include <cstddef>
+
 #include "io/path.h"
 
 #include "modularity/imoduleinterface.h"
 
 namespace mu::project {
+//! What the next launch can bring back after Composer quit unexpectedly
+struct SessionRecovery {
+    //! Scores to reopen, in the order they were open
+    muse::io::paths_t projectsToReopen;
+    //! Saved scores that are no longer where they were saved
+    muse::io::paths_t missingSavedProjects;
+    //! Never-saved scores whose file is gone
+    size_t missingNewProjects = 0;
+
+    bool empty() const
+    {
+        return projectsToReopen.empty() && missingSavedProjects.empty() && missingNewProjects == 0;
+    }
+};
+
 class IProjectAutoSaver : MODULE_CONTEXT_INTERFACE
 {
     INTERFACE_ID(IProjectAutoSaver)
@@ -41,6 +58,8 @@ public:
 
     virtual muse::io::path_t projectOriginalPath(const muse::io::path_t& projectAutoSavePath) const = 0;
     virtual muse::io::path_t projectAutoSavePath(const muse::io::path_t& projectPath) const = 0;
+
+    virtual SessionRecovery sessionRecovery(const muse::io::paths_t& sessionProjectsPaths) const = 0;
 
     static inline const std::string AUTOSAVE_SUFFIX = "autosave";
 };

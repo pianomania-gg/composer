@@ -29,6 +29,8 @@
 
 #include "muse_framework_config.h"
 
+#include "project/internal/sessionrecovery.h"
+
 #include "log.h"
 
 using namespace mu::appshell;
@@ -219,18 +221,36 @@ void StartupScenario::openScore(const project::ProjectFile& file)
 
 void StartupScenario::restoreLastSession()
 {
+    const project::SessionRecovery recovery = sessionsManager()->recovery();
+    if (recovery.projectsToReopen.empty()) {
+        sessionsManager()->reset();
+        tellWhatCannotBeRestored(recovery);
+        return;
+    }
+
     auto promise = interactive()->question(muse::trc("appshell", "The previous session quit unexpectedly."),
                                            muse::trc("appshell", "Do you want to restore the session?"),
                                            { IInteractive::Button::No, IInteractive::Button::Yes });
 
-    promise.onResolve(this, [this](const IInteractive::Result& res) {
+    promise.onResolve(this, [this, recovery](const IInteractive::Result& res) {
         if (res.isButton(IInteractive::Button::Yes)) {
-            sessionsManager()->restore();
+            sessionsManager()->restore(recovery.projectsToReopen);
+            tellWhatCannotBeRestored(recovery);
         } else {
-            removeProjectsUnsavedChanges(configuration()->sessionProjectsPaths());
+            removeProjectsUnsavedChanges(recovery.projectsToReopen);
             sessionsManager()->reset();
         }
     });
+}
+
+void StartupScenario::tellWhatCannotBeRestored(const project::SessionRecovery& recovery)
+{
+    const std::string text = project::whatCannotBeRestoredText(recovery);
+    if (text.empty()) {
+        return;
+    }
+
+    interactive()->info(text, std::string(), { IInteractive::Button::Ok }, IInteractive::Button::Ok);
 }
 
 void StartupScenario::removeProjectsUnsavedChanges(const io::paths_t& projectsPaths)

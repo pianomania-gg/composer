@@ -26,6 +26,7 @@
 #include <QJsonValue>
 #include <QJsonArray>
 #include <QStandardPaths>
+#include <QUuid>
 
 #include "settings.h"
 
@@ -68,10 +69,12 @@ static const Settings::Key DISABLE_VERSION_CHECKING(module_name, "project/disabl
 static const Settings::Key CREATE_BACKUP_BEFORE_SAVING(module_name, "project/createBackupBeforeSaving");
 
 static const std::string DEFAULT_FILE_SUFFIX(".mscz");
+static const std::string UNSAVED_PROJECTS_DIR_NAME("unsaved-scores");
 static const std::string DEFAULT_FILE_FILTER("*.mscz");
 
 ProjectConfiguration::ProjectConfiguration(const muse::modularity::ContextPtr& iocCtx)
-    : muse::Contextable(iocCtx)
+    : muse::Contextable(iocCtx),
+    m_newProjectFileName(QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString() + DEFAULT_FILE_SUFFIX)
 {
 }
 
@@ -142,6 +145,7 @@ void ProjectConfiguration::init()
     }
 
     fileSystem()->makePath(cloudProjectsPath());
+    fileSystem()->makePath(unsavedProjectsPath());
 }
 
 muse::io::path_t ProjectConfiguration::recentFilesJsonPath() const
@@ -618,9 +622,16 @@ void ProjectConfiguration::setHasAskedAlsoShareAudioCom(bool has)
     settings()->setSharedValue(HAS_ASKED_ALSO_SHARE_AUDIO_COM, Val(has));
 }
 
+muse::io::path_t ProjectConfiguration::unsavedProjectsPath() const
+{
+    return globalConfiguration()->userAppDataPath().appendingComponent(UNSAVED_PROJECTS_DIR_NAME);
+}
+
 muse::io::path_t ProjectConfiguration::newProjectTemporaryPath() const
 {
-    return globalConfiguration()->userAppDataPath() + "/new_project" + DEFAULT_FILE_SUFFIX;
+    //! Every window runs in its own process, so each keeps its never-saved score in its own file.
+    //! One window saving or closing its score then never deletes another window's unsaved work.
+    return unsavedProjectsPath().appendingComponent(m_newProjectFileName);
 }
 
 bool ProjectConfiguration::isAccessibleEnabled() const

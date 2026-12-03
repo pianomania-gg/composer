@@ -55,6 +55,8 @@ public:
     muse::io::path_t projectOriginalPath(const muse::io::path_t& projectAutoSavePath) const override;
     muse::io::path_t projectAutoSavePath(const muse::io::path_t& projectPath) const override;
 
+    SessionRecovery sessionRecovery(const muse::io::paths_t& sessionProjectsPaths) const override;
+
 private:
     INotationProjectPtr currentProject() const;
 
@@ -65,7 +67,8 @@ private:
     muse::io::path_t projectPath(INotationProjectPtr project) const;
 
     QTimer m_timer;
-    muse::io::path_t m_lastProjectPathNeedingAutosave;
+    QTimer m_saveAfterChangeTimer;
+    muse::io::path_t m_projectPathWithUnsavedChanges;
 };
 }
 
