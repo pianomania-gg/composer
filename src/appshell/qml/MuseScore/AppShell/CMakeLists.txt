@@ -44,8 +44,6 @@ qt_add_qml_module(appshell_qml
         notationstatusbarmodel.h
         PublishPage/publishtoolbarmodel.cpp
         PublishPage/publishtoolbarmodel.h
-        welcomedialogmodel.cpp
-        welcomedialogmodel.h
     QML_FILES
         AboutDialog.qml
         AboutMusicXMLDialog.qml
@@ -74,7 +72,6 @@ qt_add_qml_module(appshell_qml
         platform/PlatformMenuBar.qml
         PublishPage/PublishPage.qml
         PublishPage/PublishToolBar.qml
-        WelcomeDialog.qml
         WindowContent.qml
     RESOURCES
         resources/mu_logo.svg

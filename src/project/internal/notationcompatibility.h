@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QSet>
 #include <QVariantMap>
@@ -21,6 +22,17 @@ QJsonObject analyzeMei(const QByteArray& mei, const SourceInventory& source,
                       const QHash<QString, QString>& sourceToCanonical = {}, bool canonicalMidiValidated = false);
 bool admits(const QJsonObject& report);
 QString fatalSummary(const QJsonObject& report);
+
+// A refusal as the musician fixes it: the first bar it names (0 when it is about the whole score), its heading, and
+// the sentence that says what to change.
+struct FatalProblem {
+    int bar = 0;
+    QString measureId;
+    QString title;
+    QString explanation;
+};
+// The report's refusals, the whole-score ones first and then by bar.
+QList<FatalProblem> fatalProblems(const QJsonObject& report);
 QByteArray canonicalJson(const QJsonObject& object);
 
 class SummaryModel final : public QObject

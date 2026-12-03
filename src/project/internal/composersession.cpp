@@ -126,7 +126,7 @@ QByteArray vaultRead() {
 #elif defined(Q_OS_MACOS)
     return macVaultRead(vaultName().toUtf8());
 #else
-    throw std::runtime_error("Secure Composer sign-in requires Windows or macOS.");
+    throw std::runtime_error("Secure Composer login requires Windows or macOS.");
 #endif
 }
 void vaultWrite(const QByteArray& bytes) {
@@ -145,7 +145,7 @@ void vaultWrite(const QByteArray& bytes) {
 #elif defined(Q_OS_MACOS)
     macVaultWrite(vaultName().toUtf8(), bytes);
 #else
-    throw std::runtime_error("Secure Composer sign-in requires Windows or macOS.");
+    throw std::runtime_error("Secure Composer login requires Windows or macOS.");
 #endif
 }
 void load() {
@@ -153,7 +153,7 @@ void load() {
     QByteArray stored = vaultRead();
     session = QJsonDocument::fromJson(stored).object();
     if (!stored.isEmpty() && (session.value("uid").toString().isEmpty() || session.value("refreshToken").toString().isEmpty() || session.value("apiKey").toString().isEmpty()))
-        throw std::runtime_error("The saved Pianomania account is invalid. Sign out and sign in again.");
+        throw std::runtime_error("The saved Pianomania account is invalid. Log out, then log in again.");
     loaded = true;
 }
 QJsonObject post(const QUrl& url, const QByteArray& body, QWidget* parent, const QByteArray& bearer = {}, bool form = false) {
@@ -175,9 +175,9 @@ QJsonObject post(const QUrl& url, const QByteArray& body, QWidget* parent, const
     int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     QByteArray bytes = reply->readAll();
     if (reply->error() != QNetworkReply::NoError || status != 200 || bytes.size() > 32768) {
-        if (status == 401 || status == 400) throw std::runtime_error("Sign-in expired or failed. Sign out and sign in again.");
+        if (status == 401 || status == 400) throw std::runtime_error("Composer couldn't confirm your login. Log out, then log in again.");
         if (status == 403) throw std::runtime_error("Composer is not enabled for this account.");
-        if (status == 404) throw std::runtime_error("Composer sign-in is not enabled on this server.");
+        if (status == 404) throw std::runtime_error("Composer login is not enabled on this server.");
         if (status == 429) throw std::runtime_error("Too many Composer requests. Wait a minute and try again.");
         throw std::runtime_error("The Composer request failed or was cancelled. Check your connection and try again.");
     }
@@ -192,7 +192,7 @@ QString randomParameter() {
 }
 void signIn(QWidget* parent, bool switchAccount = false) {
     QTcpServer server;
-    if (!server.listen(QHostAddress::LocalHost, 0)) throw std::runtime_error("Could not open the local sign-in callback.");
+    if (!server.listen(QHostAddress::LocalHost, 0)) throw std::runtime_error("Could not open the local login callback.");
     QString redirect = QString("http://127.0.0.1:%1/composer/callback").arg(server.serverPort());
     QString state = randomParameter(), verifier = randomParameter(), code;
     QString challenge = QString::fromLatin1(QCryptographicHash::hash(verifier.toLatin1(), QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
@@ -203,7 +203,7 @@ void signIn(QWidget* parent, bool switchAccount = false) {
     QUrlQuery query; query.addQueryItem("challenge", challenge); query.addQueryItem("redirectUri", redirect);
     query.addQueryItem("state", state); query.addQueryItem("environment", environment()); url.setQuery(query);
     if (switchAccount || selectAccountOnNextSignIn) { query.addQueryItem("switchAccount", "1"); url.setQuery(query); }
-    QProgressDialog progress("Sign in to your Pianomania account.", "Cancel", 0, 0, parent);
+    QProgressDialog progress("Log in to your Pianomania account.", "Cancel", 0, 0, parent);
     progress.setWindowModality(Qt::ApplicationModal); progress.setMinimumDuration(0);
     QEventLoop loop; QTimer timeout; timeout.setSingleShot(true); timeout.setInterval(180000);
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
@@ -227,8 +227,8 @@ void signIn(QWidget* parent, bool switchAccount = false) {
                     && result.queryItems().size() == 2 && result.queryItemValue("state") == state
                     && received.size() == 43 && !progress.wasCanceled();
                 if (valid && code.isEmpty()) code = received;
-                socket->write(valid ? "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nSigned in. Return to Pianomania Composer."
-                    : "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\nInvalid sign-in callback.");
+                socket->write(valid ? "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nLogged in. Return to Pianomania Composer."
+                    : "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\nInvalid login callback.");
                 socket->disconnectFromHost();
                 if (valid) loop.quit();
             });
@@ -236,17 +236,17 @@ void signIn(QWidget* parent, bool switchAccount = false) {
     });
     if (!QDesktopServices::openUrl(url)) throw std::runtime_error("Could not open your browser.");
     timeout.start(); loop.exec(); server.close(); progress.close();
-    if (code.isEmpty()) throw std::runtime_error("Sign-in was cancelled or timed out.");
+    if (code.isEmpty()) throw std::runtime_error("Login was cancelled or timed out.");
     auto bridge = post(QUrl(service() + "/api/composer/token"), QJsonDocument(QJsonObject {
         {"code", code}, {"verifier", verifier}, {"redirectUri", redirect}, {"environment", environment()}
     }).toJson(QJsonDocument::Compact), parent);
     QString key = bridge["apiKey"].toString(), uid = bridge["uid"].toString();
-    if (key.isEmpty() || uid.isEmpty() || bridge["customToken"].toString().isEmpty()) throw std::runtime_error("Invalid sign-in response.");
+    if (key.isEmpty() || uid.isEmpty() || bridge["customToken"].toString().isEmpty()) throw std::runtime_error("Invalid login response.");
     QUrl exchange("https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken");
     QUrlQuery parameters; parameters.addQueryItem("key", key); exchange.setQuery(parameters);
     auto result = post(exchange, QJsonDocument(QJsonObject {{"token", bridge["customToken"]}, {"returnSecureToken", true}}).toJson(QJsonDocument::Compact), parent);
     if (result["idToken"].toString().isEmpty() || result["refreshToken"].toString().isEmpty())
-        throw std::runtime_error("We couldn't complete sign-in. Return to Composer and try again.");
+        throw std::runtime_error("We couldn't finish logging in. Return to Composer and try again.");
     // Custom-token exchange returns tokens, not localId. Resolve the identity
     // through Firebase's authenticated account lookup before saving credentials.
     QUrl lookup("https://identitytoolkit.googleapis.com/v1/accounts:lookup");
@@ -264,7 +264,7 @@ QByteArray token(QWidget* parent) {
     QUrlQuery form; form.addQueryItem("grant_type", "refresh_token"); form.addQueryItem("refresh_token", session.value("refreshToken").toString());
     auto result = post(url, form.query(QUrl::FullyEncoded).toUtf8(), parent, {}, true);
     if (result["user_id"].toString() != session.value("uid").toString() || result["id_token"].toString().isEmpty() || result["refresh_token"].toString().isEmpty())
-        throw std::runtime_error("The refreshed account did not match. Sign out and sign in again.");
+        throw std::runtime_error("The refreshed account did not match. Log out, then log in again.");
     session["refreshToken"] = result["refresh_token"];
     vaultWrite(QJsonDocument(session).toJson(QJsonDocument::Compact));
     return result["id_token"].toString().toUtf8();
@@ -286,7 +286,7 @@ QJsonObject sessionFromFirebaseResponses(const QJsonObject& exchange, const QJso
     if (uid.isEmpty() || uid == "*" || apiKey.isEmpty() || exchange["idToken"].toString().isEmpty()
         || exchange["refreshToken"].toString().isEmpty() || users.size() != 1
         || users[0].toObject()["localId"].toString() != uid)
-        throw std::runtime_error("We couldn't confirm your account. Return to Composer and sign in again.");
+        throw std::runtime_error("We couldn't confirm your account. Return to Composer and log in again.");
     return {{"uid", uid}, {"apiKey", apiKey}, {"refreshToken", exchange["refreshToken"]},
             {"email", users[0].toObject()["email"]}};
 }
@@ -313,7 +313,7 @@ void showAccount(QWidget* parent) {
         auto layout = new QVBoxLayout(&dialog);
         layout->setContentsMargins(24, 24, 24, 24);
         layout->setSpacing(16);
-        auto heading = new QLabel("Signed in as", &dialog);
+        auto heading = new QLabel("Logged in as", &dialog);
         layout->addWidget(heading);
         auto email = new QLabel(identity, &dialog);
         email->setObjectName("accountEmail");
@@ -332,12 +332,9 @@ void showAccount(QWidget* parent) {
         accountActions->addWidget(manageAccount);
         accountActions->addWidget(switchAccount);
         layout->addLayout(accountActions);
-        auto browserNote = new QLabel("Account management opens in your browser.", &dialog);
-        browserNote->setWordWrap(true);
-        layout->addWidget(browserNote);
         layout->addSpacing(8);
         auto footer = new QHBoxLayout;
-        auto signOut = new QPushButton("Sign out", &dialog);
+        auto signOut = new QPushButton("Log Out", &dialog);
         signOut->setObjectName("signOut");
         auto close = new QPushButton("Done", &dialog);
         close->setDefault(true);

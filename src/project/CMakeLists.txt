@@ -115,10 +115,13 @@ if (OS_IS_MAC)
     target_sources(project PRIVATE
         internal/platform/macos/macosrecentfilescontroller.mm
         internal/platform/macos/macosrecentfilescontroller.h
+        internal/platform/macos/pianomaniagame.mm
+        internal/platform/macos/pianomaniagame.h
     )
     # Don't mix C++ and Objective-C++ in Unity Build
     set_source_files_properties(
         internal/platform/macos/macosrecentfilescontroller.mm
+        internal/platform/macos/pianomaniagame.mm
         PROPERTIES
         SKIP_UNITY_BUILD_INCLUSION ON
         SKIP_PRECOMPILE_HEADERS ON

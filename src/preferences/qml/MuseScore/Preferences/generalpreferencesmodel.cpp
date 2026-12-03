@@ -53,10 +53,6 @@ void GeneralPreferencesModel::load()
     configuration()->startupScorePathChanged().onNotify(this, [this]() {
         emit startupScorePathChanged();
     });
-
-    configuration()->welcomeDialogShowOnStartupChanged().onNotify(this, [this]() {
-        emit showWelcomeDialogChanged();
-    });
 }
 
 void GeneralPreferencesModel::checkUpdateForCurrentLanguage()
@@ -268,16 +264,3 @@ QStringList GeneralPreferencesModel::scorePathFilter() const
              muse::qtrc("preferences", "All") + " (*)" };
 }
 
-bool GeneralPreferencesModel::showWelcomeDialog() const
-{
-    return configuration()->welcomeDialogShowOnStartup();
-}
-
-void GeneralPreferencesModel::setShowWelcomeDialog(bool show)
-{
-    if (configuration()->welcomeDialogShowOnStartup() == show) {
-        return;
-    }
-
-    configuration()->setWelcomeDialogShowOnStartup(show);
-}

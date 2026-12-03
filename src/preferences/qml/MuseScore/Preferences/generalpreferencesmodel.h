@@ -59,7 +59,6 @@ class GeneralPreferencesModel : public QObject, public muse::Contextable, public
     Q_PROPERTY(QString startupScorePath READ startupScorePath WRITE setStartupScorePath NOTIFY startupScorePathChanged)
     Q_PROPERTY(QStringList scorePathFilter READ scorePathFilter CONSTANT)
 
-    Q_PROPERTY(bool showWelcomeDialog READ showWelcomeDialog WRITE setShowWelcomeDialog NOTIFY showWelcomeDialogChanged)
 
     muse::GlobalInject<appshell::IAppShellConfiguration> configuration;
     muse::GlobalInject<muse::languages::ILanguagesConfiguration> languagesConfiguration;
@@ -90,8 +89,6 @@ public:
     QString startupScorePath() const;
     QStringList scorePathFilter() const;
 
-    bool showWelcomeDialog() const;
-    void setShowWelcomeDialog(bool show);
 
 public slots:
     void setCurrentLanguageCode(const QString& currentLanguageCode);
@@ -115,7 +112,6 @@ signals:
     void currentStartupModeChanged();
     void startupScorePathChanged();
 
-    void showWelcomeDialogChanged();
 
 private:
     muse::Progress m_languageUpdateProgress;
