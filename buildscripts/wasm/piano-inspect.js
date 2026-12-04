@@ -1,10 +1,10 @@
 // Inspect a .piano file: decode the container, list its sections, and verify the
 // embedded ownership license (signature + MEI hash binding + optional uid check).
-// This mirrors what the game's PmLicense.cs does, so it's the fastest way to test
+// This mirrors what the game's PianoLicense.cs does, so it's the fastest way to test
 // the Composer -> .piano -> license pipeline without a game build.
 //
 // Usage:
-//   node pm-inspect.js <file.piano> [--uid <firebase-uid>] [--pubkey <spki.pem>]
+//   node piano-inspect.js <file.piano> [--uid <firebase-uid>] [--pubkey <spki.pem>]
 //
 // Exit code: 0 if the container decodes and (when a license is present) the
 // signature + hash verify; 1 otherwise.
@@ -12,10 +12,10 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const PmFormat = require(path.resolve(__dirname, '../../../WebApp/wwwroot/js/pm-format.js'));
+const PianoFormat = require(path.resolve(__dirname, '../../../WebApp/wwwroot/js/piano-format.js'));
 
 // SPKI (base64 DER) of the license verification key. Must correspond to the
-// WebApp's Composer:LicenseSigningKey and the game's PmLicense.cs PublicKeys.
+// WebApp's Composer:LicenseSigningKey and the game's PianoLicense.cs PublicKeys.
 // dev/beta key, generated 2026-06-09 — rotate before GA.
 const LICENSE_SPKI_B64 =
     'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2wbDxLSupDdo8o6sVZbeaoSjuyp43cZ4CEdQqldEpLIWVzv4S4lqMqqekCqO8eSRCaa5e3AaSWugoKncF+itNK2hzH1yMxdh4zG2sCZuzOAZ14Mz1sFNzPwBOD6SGqowXQRXMVKyyK260fCfDrhMr1rXxzhifKaLuAI6flXS98a35zMaZPbCZUDRPD6Ta9HrBydNu4OG7ODxBPZZzMWhugJCkCdtMKI6kdmzc1cYqvE9zxV6rSHZYBIWtvQfcLQX7ZNBZYfC3+xbpQHXy/LIKDsrrglfP7fL1st9T650kQwReAKze+Uu08rYKUFZECaN3LY0BcBWGp/41I2+KTq83QIDAQAB';
@@ -27,22 +27,22 @@ function arg(flag) {
 
 const file = process.argv[2];
 if (!file || file.startsWith('--')) {
-    console.error('Usage: node pm-inspect.js <file.piano> [--uid <firebase-uid>] [--pubkey <spki.pem>]');
+    console.error('Usage: node piano-inspect.js <file.piano> [--uid <firebase-uid>] [--pubkey <spki.pem>]');
     process.exit(1);
 }
 
 let fail = 0;
 function check(cond, msg) { console.log((cond ? 'ok  ' : 'FAIL') + ' - ' + msg); if (!cond) fail++; }
 
-const pm = PmFormat.decode(new Uint8Array(fs.readFileSync(file)));
-console.log(`version ${pm.version}, ${pm.sections.length} section(s):`);
-for (const s of pm.sections) {
+const piano = PianoFormat.decode(new Uint8Array(fs.readFileSync(file)));
+console.log(`version ${piano.version}, ${piano.sections.length} section(s):`);
+for (const s of piano.sections) {
     console.log(`  ${s.type.padEnd(13)} ${s.name.padEnd(28)} ${s.bytes.length} bytes`);
 }
 console.log('');
 
-const license = pm.sections.find(s => s.type === 'license');
-const mei = pm.sections.find(s => s.type === 'mei');
+const license = piano.sections.find(s => s.type === 'license');
+const mei = piano.sections.find(s => s.type === 'mei');
 
 if (!license) {
     console.log('No license section — this .piano file will NOT play in the game.');
