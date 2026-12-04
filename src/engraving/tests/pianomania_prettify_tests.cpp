@@ -3716,17 +3716,20 @@ namespace {
 struct PracticeExportFlags {
     bool previousPrettify = MScore::pianomaniaPrettifySlursFingerings;
     bool previousForceNormalize = MScore::pianomaniaForceNormalizeSlursFingerings;
+    bool previousKeepCrossBeamStemSides = MScore::pianomaniaKeepCrossBeamStemSides;
 
     PracticeExportFlags()
     {
         MScore::pianomaniaPrettifySlursFingerings = true;
         MScore::pianomaniaForceNormalizeSlursFingerings = true;
+        MScore::pianomaniaKeepCrossBeamStemSides = true;
     }
 
     ~PracticeExportFlags()
     {
         MScore::pianomaniaPrettifySlursFingerings = previousPrettify;
         MScore::pianomaniaForceNormalizeSlursFingerings = previousForceNormalize;
+        MScore::pianomaniaKeepCrossBeamStemSides = previousKeepCrossBeamStemSides;
     }
 };
 
@@ -4741,4 +4744,131 @@ TEST_F(Engraving_PianomaniaPrettifyTests, staffScaleKeepsItsStaffSpaceThroughAut
     std::remove(savedFileName.c_str());
     delete doubled;
     delete catalog;
+}
+
+namespace {
+// Solfeggietto (C. P. E. Bach H. 220) bar 11 beat 1: the left hand's B-flat is
+// beamed up to the right hand's staff, where the right hand plays the same
+// B-flat, so the two share one notehead. The fixture is the catalog source with
+// its hand-dragged beams (SHA-256 64fd5a6c4012a06b2d93038aa1e8fc6aa935d5e647e8beaaca6fa794ec71382c),
+// because a drag's stored height has meaning only against the staff spacing
+// that laid it out.
+constexpr const char16_t SOLFEGGIETTO_DRAGGED_BEAMS_FIXTURE[] = u"pianomania_prettify_data/cpebach-h220-dragged-cross-beam.mscz";
+constexpr int SOLFEGGIETTO_UNISON_MEASURE_INDEX = 10;
+constexpr int B_FLAT_3 = 58;
+
+struct CrossStaffUnison {
+    Chord* crossStaffChord = nullptr;
+    Note* crossStaffNote = nullptr;
+    Note* rightHandNote = nullptr;
+};
+
+CrossStaffUnison solfeggiettoUnison(Score* score)
+{
+    CrossStaffUnison unison;
+    Measure* measure = measureAt(score, SOLFEGGIETTO_UNISON_MEASURE_INDEX);
+    Segment* segment = measure ? measure->first(SegmentType::ChordRest) : nullptr;
+    if (!segment) {
+        return unison;
+    }
+    for (EngravingItem* item : segment->elist()) {
+        Chord* chord = item && item->isChord() ? toChord(item) : nullptr;
+        Note* note = chord ? chord->findNote(B_FLAT_3) : nullptr;
+        if (!note) {
+            continue;
+        }
+        if (chord->staffIdx() == 1 && chord->staffMove() == -1) {
+            unison.crossStaffChord = chord;
+            unison.crossStaffNote = note;
+        } else if (chord->staffIdx() == 0 && chord->staffMove() == 0) {
+            unison.rightHandNote = note;
+        }
+    }
+    return unison;
+}
+
+size_t draggedCrossStaffBeamCount(Score* score)
+{
+    std::set<const Beam*> beams;
+    for (Chord* chord : collectChords(score)) {
+        if (chord->beam() && chord->beam()->cross() && chord->beam()->userModified()) {
+            beams.insert(chord->beam());
+        }
+    }
+    return beams.size();
+}
+
+void expectSharedUnison(const CrossStaffUnison& unison)
+{
+    ASSERT_TRUE(unison.crossStaffChord);
+    ASSERT_TRUE(unison.rightHandNote);
+    const double sp = unison.crossStaffChord->spatium();
+    EXPECT_FALSE(unison.crossStaffChord->up());
+    EXPECT_EQ(unison.crossStaffChord->beam()->crossStaffMove(), 0);
+    EXPECT_NEAR(unison.crossStaffNote->pagePos().x(), unison.rightHandNote->pagePos().x(), 0.01 * sp);
+    EXPECT_NEAR(unison.crossStaffNote->pagePos().y(), unison.rightHandNote->pagePos().y(), 0.01 * sp);
+}
+} // namespace
+
+// Test value: the catalog export (Auto Layout, then Prettify, with the
+// exporter's flags from load) moves Solfeggietto's staves under a hand-dragged
+// cross-staff beam. The left hand's B-flat keeps its down stem and shares the
+// right hand's notehead; the contradicted drag is dropped, and every drag the
+// laid-out staves still fit is kept.
+TEST_F(Engraving_PianomaniaPrettifyTests, exportLayoutKeepsCrossStaffUnisonUnderDraggedBeam)
+{
+    PracticeExportFlags flags;
+    MasterScore* score = ScoreRW::readScore(SOLFEGGIETTO_DRAGGED_BEAMS_FIXTURE);
+    ASSERT_TRUE(score);
+    const size_t draggedBeforeLayout = draggedCrossStaffBeamCount(score);
+    ASSERT_GT(draggedBeforeLayout, 1u);
+    {
+        const CrossStaffUnison authored = solfeggiettoUnison(score);
+        ASSERT_TRUE(authored.crossStaffChord);
+        ASSERT_TRUE(authored.crossStaffChord->beam()->userModified());
+    }
+
+    mu::engraving::pm::applyPianomaniaAutoLayout(score);
+    relayoutScore(score);
+    applyPrettifyCommand(score);
+
+    const CrossStaffUnison unison = solfeggiettoUnison(score);
+    expectSharedUnison(unison);
+    ASSERT_TRUE(unison.crossStaffChord);
+    EXPECT_FALSE(unison.crossStaffChord->beam()->userModified());
+    EXPECT_EQ(draggedCrossStaffBeamCount(score), draggedBeforeLayout - 1);
+
+    delete score;
+}
+
+// Test value: Composer's Prettify button, on a score laid out without the
+// exporter's flags, closes the staves under the same drag. The unison stays
+// shared, and undoing the command brings the drag back.
+TEST_F(Engraving_PianomaniaPrettifyTests, prettifyButtonKeepsCrossStaffUnisonUnderDraggedBeam)
+{
+    MasterScore* score = ScoreRW::readScore(SOLFEGGIETTO_DRAGGED_BEAMS_FIXTURE);
+    ASSERT_TRUE(score);
+    relayoutScore(score);
+    const size_t draggedBeforePrettify = draggedCrossStaffBeamCount(score);
+    expectSharedUnison(solfeggiettoUnison(score));
+
+    const mu::engraving::pm::PmPrettifyResult result = applyPrettifyCommand(score);
+    EXPECT_TRUE(result.changed);
+
+    const CrossStaffUnison unison = solfeggiettoUnison(score);
+    expectSharedUnison(unison);
+    ASSERT_TRUE(unison.crossStaffChord);
+    EXPECT_FALSE(unison.crossStaffChord->beam()->userModified());
+    EXPECT_EQ(result.releasedCrossBeamDrags, 1);
+    EXPECT_EQ(draggedCrossStaffBeamCount(score), draggedBeforePrettify - 1);
+
+    EditData undoEditData;
+    score->undoStack()->undo(&undoEditData);
+    relayoutScore(score);
+    EXPECT_EQ(draggedCrossStaffBeamCount(score), draggedBeforePrettify);
+    const CrossStaffUnison restored = solfeggiettoUnison(score);
+    ASSERT_TRUE(restored.crossStaffChord);
+    EXPECT_TRUE(restored.crossStaffChord->beam()->userModified());
+
+    delete score;
 }

@@ -21,6 +21,7 @@
  */
 #include "beamlayout.h"
 
+#include <algorithm>
 #include <unordered_map>
 #include <set>
 
@@ -904,7 +905,20 @@ void BeamLayout::verticalAdjustBeamedRests(Rest* rest, Beam* beam, LayoutContext
 
 void BeamLayout::checkCrossPosAndStemConsistency(Beam* beam, LayoutContext& ctx)
 {
+    beam->mutldata()->dragContradictsStems = false;
     if (!beam->cross() || !beam->userModified()) {
+        return;
+    }
+
+    // Pianomania's layout passes move the staves under dragged beams. They keep
+    // each stem's side: the contradiction is only recorded here, and
+    // pm::releaseContradictedCrossBeamDrags drops the drag instead of flipping
+    // a stem.
+    if (MScore::pianomaniaKeepCrossBeamStemSides) {
+        const std::vector<ChordRest*>& elements = beam->elements();
+        beam->mutldata()->dragContradictsStems = std::any_of(elements.begin(), elements.end(), [beam](ChordRest* cr) {
+            return cr->isChord() && ChordLayout::isChordPosBelowBeam(toChord(cr), beam) != toChord(cr)->up();
+        });
         return;
     }
 

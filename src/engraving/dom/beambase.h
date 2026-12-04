@@ -180,6 +180,10 @@ public:
         CrossStaffBeamPosition crossStaffBeamPos = CrossStaffBeamPosition::INVALID;
         const Chord* limitingChordAbove = nullptr; // <-
         const Chord* limitingChordBelow = nullptr; // <- For cross-staff spacing and centering
+        // Set by the drag rule while Pianomania keeps cross-staff stem sides: the
+        // user-dragged cross-staff beam lies on the other side of a chord's notes
+        // than the chord's stem points.
+        bool dragContradictsStems = false;
 
         void setAnchors(PointF startA, PointF endA) { startAnchor = startA; endAnchor = endA; }
         bool isValid() const override { return !(beamType == BeamType::INVALID); }
