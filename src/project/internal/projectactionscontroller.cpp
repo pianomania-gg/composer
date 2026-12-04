@@ -1375,8 +1375,8 @@ void ProjectActionsController::exportComposer()
         }
 #endif
         if (saved.clickedButton() == reveal) {
-            const Ret result = interactive()->revealInFileBrowser(destination);
-            if (!result) QMessageBox::warning(parent, "Pianomania Composer", QString::fromStdString(result.text()));
+            const Ret revealResult = interactive()->revealInFileBrowser(destination);
+            if (!revealResult) QMessageBox::warning(parent, "Pianomania Composer", QString::fromStdString(revealResult.text()));
         }
     } catch (const composer::MasterworksRequired&) {
         // The account lost Masterworks after the check before Song details.

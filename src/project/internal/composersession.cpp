@@ -156,6 +156,33 @@ void load() {
         throw std::runtime_error("The saved Pianomania account is invalid. Log out, then log in again.");
     loaded = true;
 }
+class RefreshRejected : public std::runtime_error {
+public:
+    RefreshRejected() : std::runtime_error("Your Composer session has ended. Log in again to export.") {}
+};
+
+QByteArray refreshBody(const QString& refreshToken) {
+    return "grant_type=refresh_token&refresh_token=" + QUrl::toPercentEncoding(refreshToken);
+}
+
+void checkAuthFailure(const QUrl& url, int status, const QByteArray& bytes) {
+    if (status != 400 && status != 401) return;
+    if (url.host() == "securetoken.googleapis.com" && url.path() == "/v1/token") {
+        const auto error = QJsonDocument::fromJson(bytes).object().value("error").toObject();
+        const QString reason = error.value("message").toString();
+        if (reason == "INVALID_REFRESH_TOKEN" || reason == "TOKEN_EXPIRED"
+            || reason == "USER_DISABLED" || reason == "USER_NOT_FOUND" || reason == "INVALID_GRANT") {
+            throw RefreshRejected();
+        }
+        throw std::runtime_error("Firebase could not refresh your Composer session. Try again.");
+    }
+    if (url == QUrl(service() + "/api/composer/license")) {
+        if (status == 400) throw std::runtime_error("Pianomania rejected the song license request.");
+        throw std::runtime_error("Pianomania could not verify your account for this export. Try again.");
+    }
+    throw std::runtime_error("Composer could not complete login. Try logging in again.");
+}
+
 QJsonObject post(const QUrl& url, const QByteArray& body, QWidget* parent, const QByteArray& bearer = {}, bool form = false) {
     QNetworkAccessManager manager;
     QNetworkRequest request(url);
@@ -175,7 +202,7 @@ QJsonObject post(const QUrl& url, const QByteArray& body, QWidget* parent, const
     int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     QByteArray bytes = reply->readAll();
     if (reply->error() != QNetworkReply::NoError || status != 200 || bytes.size() > 32768) {
-        if (status == 401 || status == 400) throw std::runtime_error("Composer couldn't confirm your login. Log out, then log in again.");
+        checkAuthFailure(url, status, bytes);
         // Composer's own service refuses an account without Masterworks.
         if (status == 403 && url.toString().startsWith(service() + "/api/composer/")) throw MasterworksRequired();
         if (status == 403) throw std::runtime_error("Composer is not enabled for this account.");
@@ -192,7 +219,7 @@ QString randomParameter() {
     for (int i = 0; i < 8; ++i) { quint32 value = QRandomGenerator::system()->generate(); bytes.append(reinterpret_cast<const char*>(&value), 4); }
     return QString::fromLatin1(bytes.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
 }
-void signIn(QWidget* parent, bool switchAccount = false) {
+QByteArray signIn(QWidget* parent, bool switchAccount = false) {
     QTcpServer server;
     if (!server.listen(QHostAddress::LocalHost, 0)) throw std::runtime_error("Could not open the local login callback.");
     QString redirect = QString("http://127.0.0.1:%1/composer/callback").arg(server.serverPort());
@@ -258,13 +285,25 @@ void signIn(QWidget* parent, bool switchAccount = false) {
     vaultWrite(QJsonDocument(next).toJson(QJsonDocument::Compact)); session = next; loaded = true;
     selectAccountOnNextSignIn = false;
     accountState()->refresh();
+    return result["idToken"].toString().toUtf8();
 }
 QByteArray token(QWidget* parent) {
     load();
-    if (session.isEmpty()) signIn(parent);
+    if (session.isEmpty()) return signIn(parent);
     QUrl url("https://securetoken.googleapis.com/v1/token"); QUrlQuery query; query.addQueryItem("key", session.value("apiKey").toString()); url.setQuery(query);
-    QUrlQuery form; form.addQueryItem("grant_type", "refresh_token"); form.addQueryItem("refresh_token", session.value("refreshToken").toString());
-    auto result = post(url, form.query(QUrl::FullyEncoded).toUtf8(), parent, {}, true);
+    const auto requested = session;
+    QJsonObject result;
+    try {
+        result = post(url, refreshBody(requested.value("refreshToken").toString()), parent, {}, true);
+    } catch (const RefreshRejected&) {
+        // Another Composer window may already have refreshed or switched accounts.
+        const auto saved = QJsonDocument::fromJson(vaultRead()).object();
+        if (saved == requested) vaultWrite({});
+        loaded = false;
+        accountState()->refresh();
+        if (!session.isEmpty()) throw std::runtime_error("Your saved Composer session changed. Try the export again.");
+        return signIn(parent);
+    }
     if (result["user_id"].toString() != session.value("uid").toString() || result["id_token"].toString().isEmpty() || result["refresh_token"].toString().isEmpty())
         throw std::runtime_error("The refreshed account did not match. Log out, then log in again.");
     session["refreshToken"] = result["refresh_token"];
