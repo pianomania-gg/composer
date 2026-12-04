@@ -88,7 +88,7 @@ const UiActionList ProjectUiActions::m_actions = {
     UiAction("composer-song-details", mu::context::UiCtxAny, mu::context::CTX_ANY,
              TranslatableString("action", "Song details…"), TranslatableString("action", "Song details…")),
     UiAction("file-export-composer", mu::context::UiCtxAny, mu::context::CTX_ANY,
-             TranslatableString("action", "Export Pianomania file (.pm)…"), TranslatableString("action", "Export Pianomania file (.pm)…"),
+             TranslatableString("action", "Export Pianomania file (.piano)…"), TranslatableString("action", "Export Pianomania file (.piano)…"),
              IconCode::Code::SHARE_FILE),
 #ifndef PIANOMANIA_COMPOSER_PRODUCTION
     UiAction("file-export-pianomania",

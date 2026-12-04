@@ -35,8 +35,8 @@
 #include "composerbackgrounddialog.h"
 #include "composersongdetails.h"
 #include "composersession.h"
-#ifdef Q_OS_MACOS
-#include "platform/macos/pianomaniagame.h"
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#include "platform/pianomaniagame.h"
 #endif
 #include <QCheckBox>
 #include <QDialog>
@@ -1188,7 +1188,7 @@ void ProjectActionsController::exportComposer()
         QSettings settings;
         QString directory = settings.value("composer/exportDirectory", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
         if (!QDir(directory).exists()) directory = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        const auto exportPath = configuration()->defaultSavingFilePath(currentNotationProject(), {}, "pm");
+        const auto exportPath = configuration()->defaultSavingFilePath(currentNotationProject(), {}, "piano");
         QString fileName = QFileInfo(exportPath.toQString()).fileName();
         fileName.replace(QRegularExpression("[<>:\"/\\\\|?*\\x00-\\x1f]"), "_");
         const auto selection = composer::chooseExport(parent, QDir(directory).filePath(fileName));
@@ -1263,7 +1263,7 @@ void ProjectActionsController::exportComposer()
         }
         QMessageBox saved(QMessageBox::Information, "Pianomania Composer",
                           "Your Pianomania file was exported successfully.", QMessageBox::Ok, parent);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         // The game imports the song and opens it in Song Select, so the player never browses for the file.
         const bool gameOpensSong = composer::pianomaniaGameCanOpenSong(destination);
 #else
@@ -1276,16 +1276,18 @@ void ProjectActionsController::exportComposer()
         saved.setTextFormat(Qt::PlainText);
 #ifdef Q_OS_MACOS
         auto* reveal = saved.addButton(QMessageBox::tr("Reveal in Finder"), QMessageBox::ActionRole);
+#else
+        auto* reveal = saved.addButton(QMessageBox::tr("Show in Folder"), QMessageBox::ActionRole);
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         QPushButton* openInGame = nullptr;
         if (gameOpensSong) {
             openInGame = saved.addButton(QMessageBox::tr("Open in Pianomania"), QMessageBox::AcceptRole);
             saved.setDefaultButton(openInGame);
         }
-#else
-        auto* reveal = saved.addButton(QMessageBox::tr("Show in Folder"), QMessageBox::ActionRole);
 #endif
         saved.exec();
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         if (openInGame && saved.clickedButton() == openInGame) {
             composer::openSongInPianomaniaGame(destination, [](const QString& failure) {
                 if (!failure.isEmpty()) QMessageBox::warning(QApplication::activeWindow(), "Pianomania Composer", failure);

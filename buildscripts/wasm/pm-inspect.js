@@ -1,10 +1,10 @@
-// Inspect a .pm file: decode the container, list its sections, and verify the
+// Inspect a .piano file: decode the container, list its sections, and verify the
 // embedded ownership license (signature + MEI hash binding + optional uid check).
 // This mirrors what the game's PmLicense.cs does, so it's the fastest way to test
-// the Composer -> .pm -> license pipeline without a game build.
+// the Composer -> .piano -> license pipeline without a game build.
 //
 // Usage:
-//   node pm-inspect.js <file.pm> [--uid <firebase-uid>] [--pubkey <spki.pem>]
+//   node pm-inspect.js <file.piano> [--uid <firebase-uid>] [--pubkey <spki.pem>]
 //
 // Exit code: 0 if the container decodes and (when a license is present) the
 // signature + hash verify; 1 otherwise.
@@ -27,7 +27,7 @@ function arg(flag) {
 
 const file = process.argv[2];
 if (!file || file.startsWith('--')) {
-    console.error('Usage: node pm-inspect.js <file.pm> [--uid <firebase-uid>] [--pubkey <spki.pem>]');
+    console.error('Usage: node pm-inspect.js <file.piano> [--uid <firebase-uid>] [--pubkey <spki.pem>]');
     process.exit(1);
 }
 
@@ -45,7 +45,7 @@ const license = pm.sections.find(s => s.type === 'license');
 const mei = pm.sections.find(s => s.type === 'mei');
 
 if (!license) {
-    console.log('No license section — this .pm will NOT play in the game.');
+    console.log('No license section — this .piano file will NOT play in the game.');
     process.exit(1);
 }
 

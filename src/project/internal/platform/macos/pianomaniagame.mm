@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "pianomaniagame.h"
+#include "../pianomaniagame.h"
 
 #include <Cocoa/Cocoa.h>
 

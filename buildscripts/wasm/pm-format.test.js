@@ -1,4 +1,4 @@
-// Roundtrip + sanity test for the .pm container (WebApp/wwwroot/js/pm-format.js).
+// Roundtrip + sanity test for the .piano container (WebApp/wwwroot/js/pm-format.js).
 // Run: node pm-format.test.js
 'use strict';
 const path = require('path');
@@ -42,5 +42,5 @@ const pm2 = PmFormat.encode(sections);
 check(!eq(pm.slice(22), pm2.slice(22)), 'random salt -> different scrambled body each encode');
 check(eq(pm.slice(6, 22), pm.slice(6, 22)), 'salt is stored in header (sanity)');
 
-console.log('\n.pm size for sample:', pm.length, 'bytes');
+console.log('\n.piano size for sample:', pm.length, 'bytes');
 process.exit(fail ? 1 : 0);

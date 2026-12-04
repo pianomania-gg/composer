@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../internal/composerpackage.h"
 #include "../internal/composersession.h"
+#include "../internal/platform/pianomaniagame.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
@@ -44,6 +45,21 @@ int main(int argc, char** argv) {
         rejects([&] { encode(empty); });
         auto longName = sections; longName[1].name = QString(256, 'x');
         rejects([&] { encode(longName); });
+        // Windows .piano association lookup must accept only absolute paths to Pianomania.exe.
+        require(pianomaniaWindowsExecutablePath("C:\\Users\\Will\\AppData\\Local\\Pianomania\\current\\Pianomania.exe")
+                == "C:\\Users\\Will\\AppData\\Local\\Pianomania\\current\\Pianomania.exe");
+        require(pianomaniaWindowsExecutablePath("  \"C:\\Program Files\\Pianomania\\pianomania.exe\"  ")
+                == "C:\\Program Files\\Pianomania\\pianomania.exe");
+        require(pianomaniaWindowsExecutablePath("c:/Games/Pianomania/Pianomania.exe")
+                == "c:/Games/Pianomania/Pianomania.exe");
+        require(pianomaniaWindowsExecutablePath("\\\\server\\share\\Pianomania\\Pianomania.exe")
+                == "\\\\server\\share\\Pianomania\\Pianomania.exe");
+        require(pianomaniaWindowsExecutablePath("C:\\Users\\Will\\AppData\\Local\\Pianomania Composer\\Pianomania Composer.exe").isEmpty());
+        require(pianomaniaWindowsExecutablePath("C:\\Windows\\System32\\notepad.exe").isEmpty());
+        require(pianomaniaWindowsExecutablePath("Pianomania.exe").isEmpty());
+        require(pianomaniaWindowsExecutablePath("C:\\Users\\Will\\Pianomania.exe\\other.exe").isEmpty());
+        require(pianomaniaWindowsExecutablePath("").isEmpty());
+        require(pianomaniaWindowsExecutablePath("   ").isEmpty());
         if (argc > 1) { QFile output(QString::fromLocal8Bit(argv[1])); require(output.open(QIODevice::WriteOnly)); require(output.write(encoded) == encoded.size()); }
         std::cout << "Composer package contracts passed\n";
         return 0;
