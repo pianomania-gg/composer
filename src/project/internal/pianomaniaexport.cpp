@@ -26,7 +26,9 @@
 #include <algorithm>
 #include <cctype>
 #include <iomanip>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -41,9 +43,19 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
 
 #include "engraving/dom/chord.h"
 #include "engraving/dom/factory.h"
+#include "engraving/dom/fret.h"
+#include "engraving/dom/harmony.h"
+#include "engraving/dom/instrument.h"
+#include "engraving/dom/ornament.h"
+#include "engraving/dom/segment.h"
+#include "engraving/dom/select.h"
+#include "engraving/dom/tie.h"
+#include "engraving/editing/editpart.h"
+#include "engraving/rw/xmlreader.h"
 #include "engraving/pm/pmlayout.h"
 #include "engraving/pm/pmstyle.h"
 #include "engraving/dom/engravingitem.h"
@@ -107,56 +119,164 @@ bool isVisibleScoreNote(const mu::engraving::Note* note)
     return note && note->visible() && staff && staff->show() && part && part->show();
 }
 
-std::string validateVisibleScoreTopology(const mu::engraving::Score* score)
+ExportProblem::PartRef partRef(const mu::engraving::Part* part)
+{
+    return { part->id().toStdString(), part->partName().toStdString(), !part->show() };
+}
+
+bool isKeyboardPart(const mu::engraving::Part* part)
+{
+    const mu::engraving::String family = part->instrument()->family();
+    return family == u"keyboards" || family == u"organs";
+}
+
+size_t shownStaffCount(const mu::engraving::Part* part)
+{
+    if (!part->show()) {
+        return 0;
+    }
+    return static_cast<size_t>(std::count_if(part->staves().begin(), part->staves().end(),
+                                             [](const mu::engraving::Staff* staff) { return staff && staff->show(); }));
+}
+
+// The parts Composer keeps when it removes the others: the first shown keyboard
+// part, or the first two when each holds one hand on one staff.
+std::vector<const mu::engraving::Part*> pianoParts(const std::vector<const mu::engraving::Part*>& shown)
+{
+    std::vector<const mu::engraving::Part*> keyboards;
+    std::copy_if(shown.begin(), shown.end(), std::back_inserter(keyboards), isKeyboardPart);
+    if (keyboards.empty()) {
+        return { shown.front() };
+    }
+    if (keyboards.size() >= 2 && keyboards[0]->nstaves() == 1 && keyboards[1]->nstaves() == 1) {
+        return { keyboards[0], keyboards[1] };
+    }
+    return { keyboards.front() };
+}
+
+double averagePitch(const mu::engraving::Score* score, const mu::engraving::Staff* staff)
+{
+    double total = 0;
+    int count = 0;
+    const mu::engraving::track_idx_t firstTrack = staff->idx() * mu::engraving::VOICES;
+    for (const mu::engraving::Segment* segment = score->firstSegment(mu::engraving::SegmentType::ChordRest);
+         segment; segment = segment->next1(mu::engraving::SegmentType::ChordRest)) {
+        for (mu::engraving::track_idx_t track = firstTrack; track < firstTrack + mu::engraving::VOICES; ++track) {
+            const mu::engraving::EngravingItem* item = segment->element(track);
+            if (!item || !item->isChord()) {
+                continue;
+            }
+            for (const mu::engraving::Note* note : mu::engraving::toChord(item)->notes()) {
+                total += note->pitch();
+                ++count;
+            }
+        }
+    }
+    return count ? total / count : 0;
+}
+
+// The export plays one shown part with one or two shown staves, numbered 1 and 2.
+std::optional<ExportProblem> scoreShapeProblem(const mu::engraving::Score* score)
 {
     if (!score) {
-        return "Coordinated Pianomania export requires a score";
+        ExportProblem problem;
+        problem.reason = "Coordinated Pianomania export requires a score";
+        return problem;
     }
 
-    int visiblePartCount = 0;
+    std::vector<const mu::engraving::Part*> shown;
     int visibleStaffCount = 0;
     std::vector<int> visibleStaffIdentities;
     for (const mu::engraving::Part* part : score->parts()) {
-        if (!part || !part->show()) {
+        const size_t staves = part ? shownStaffCount(part) : 0;
+        if (staves == 0) {
             continue;
         }
-
-        int partVisibleStaffCount = 0;
+        shown.push_back(part);
         for (const mu::engraving::Staff* staff : part->staves()) {
-            if (!staff || !staff->show()) {
-                continue;
+            if (staff && staff->show()) {
+                ++visibleStaffCount;
+                visibleStaffIdentities.push_back(static_cast<int>(staff->idx()) + 1);
             }
-            ++partVisibleStaffCount;
-            ++visibleStaffCount;
-            visibleStaffIdentities.push_back(static_cast<int>(staff->idx()) + 1);
-        }
-        if (partVisibleStaffCount > 0) {
-            ++visiblePartCount;
         }
     }
 
-    if (visiblePartCount != 1) {
-        return "Coordinated Pianomania export requires exactly one visible score part; found "
-               + std::to_string(visiblePartCount);
+    if (shown.empty()) {
+        ExportProblem problem;
+        problem.kind = ExportProblem::Kind::NoNotes;
+        problem.reason = "Coordinated Pianomania export requires exactly one visible score part; found 0";
+        return problem;
     }
-    if (visibleStaffCount < MIN_GAMEPLAY_STAFF || visibleStaffCount > MAX_GAMEPLAY_STAFF) {
-        return "Coordinated Pianomania export requires one or two visible score staves; found "
-               + std::to_string(visibleStaffCount);
+
+    const bool identitiesSupported = std::all_of(visibleStaffIdentities.begin(), visibleStaffIdentities.end(), [](int identity) {
+        return identity >= MIN_GAMEPLAY_STAFF && identity <= MAX_GAMEPLAY_STAFF;
+    });
+    if (shown.size() == 1 && visibleStaffCount <= MAX_GAMEPLAY_STAFF && identitiesSupported) {
+        return std::nullopt;
     }
-    for (int staffIdentity : visibleStaffIdentities) {
-        if (staffIdentity < MIN_GAMEPLAY_STAFF || staffIdentity > MAX_GAMEPLAY_STAFF) {
-            return "Coordinated Pianomania export visible staff identity is outside the supported set {1,2}: staff="
-                   + std::to_string(staffIdentity);
+
+    const std::vector<const mu::engraving::Part*> keep = pianoParts(shown);
+    std::vector<const mu::engraving::Part*> others;
+    for (const mu::engraving::Part* part : score->parts()) {
+        if (std::find(keep.begin(), keep.end(), part) == keep.end()) {
+            others.push_back(part);
         }
     }
-    return {};
+    // A hidden part below the piano is harmless; one above it moves the piano's staff numbers.
+    const mu::engraving::staff_idx_t pianoTop = keep.front()->staff(0)->idx();
+    const bool partAbovePiano = std::any_of(others.begin(), others.end(), [pianoTop](const mu::engraving::Part* part) {
+        return part->nstaves() > 0 && part->staff(0)->idx() < pianoTop;
+    });
+    const bool blockingOthers = shown.size() > keep.size() || partAbovePiano;
+
+    ExportProblem problem;
+    if (shown.size() > 1) {
+        problem.reason = "Coordinated Pianomania export requires exactly one visible score part; found "
+                         + std::to_string(shown.size());
+    } else if (visibleStaffCount > MAX_GAMEPLAY_STAFF) {
+        problem.reason = "Coordinated Pianomania export requires one or two visible score staves; found "
+                         + std::to_string(visibleStaffCount);
+    } else {
+        const auto unsupported = std::find_if(visibleStaffIdentities.begin(), visibleStaffIdentities.end(), [](int identity) {
+            return identity < MIN_GAMEPLAY_STAFF || identity > MAX_GAMEPLAY_STAFF;
+        });
+        problem.reason = "Coordinated Pianomania export visible staff identity is outside the supported set {1,2}: staff="
+                         + std::to_string(*unsupported);
+    }
+
+    if (blockingOthers && !others.empty()) {
+        problem.kind = ExportProblem::Kind::OtherInstruments;
+        for (const mu::engraving::Part* part : others) {
+            problem.parts.push_back(partRef(part));
+        }
+        for (const mu::engraving::Part* part : keep) {
+            problem.keep.push_back(partRef(part));
+        }
+        return problem;
+    }
+    if (keep.size() == 2) {
+        const bool lowerFirst = averagePitch(score, keep[0]->staff(0)) < averagePitch(score, keep[1]->staff(0));
+        problem.kind = ExportProblem::Kind::HandParts;
+        problem.parts = { partRef(keep[lowerFirst ? 1 : 0]), partRef(keep[lowerFirst ? 0 : 1]) };
+        return problem;
+    }
+    if (shown.size() == 1 && visibleStaffCount > MAX_GAMEPLAY_STAFF) {
+        problem.kind = ExportProblem::Kind::ExtraStaves;
+        problem.parts = { partRef(shown.front()) };
+        problem.staffCount = visibleStaffCount;
+        return problem;
+    }
+    problem.kind = ExportProblem::Kind::Unsupported;
+    return problem;
 }
 
 // The coordinated MEI exposes visible written notes only. During its paired
 // MIDI render, visible notation is therefore authoritative: legacy invisible
 // playback-realization voices are muted and explicitly disabled visible notes
-// are rendered by current MuseScore ornament/arpeggio/grace behavior. Restore
-// the authored flags before returning so export never mutates the source score.
+// are rendered by current MuseScore ornament/arpeggio/grace behavior. Chord
+// symbols are muted too: their sound has no written note in the MEI, and the
+// game doesn't show them. Restore the authored flags before returning so export
+// never mutates the source score.
 class ScopedCanonicalNotePlayback
 {
 public:
@@ -198,6 +318,21 @@ public:
             m_changedNotes.push_back({ note, note->play() });
             note->setPlay(shouldPlay);
         }
+        for (const mu::engraving::Segment* segment = score->firstSegment(mu::engraving::SegmentType::ChordRest);
+             segment; segment = segment->next1(mu::engraving::SegmentType::ChordRest)) {
+            for (mu::engraving::EngravingItem* annotation : segment->annotations()) {
+                mu::engraving::Harmony* harmony = nullptr;
+                if (annotation && annotation->isHarmony()) {
+                    harmony = mu::engraving::toHarmony(annotation);
+                } else if (annotation && annotation->isFretDiagram()) {
+                    harmony = mu::engraving::toFretDiagram(annotation)->harmony();
+                }
+                if (harmony && harmony->play()) {
+                    m_mutedChordSymbols.push_back(harmony);
+                    harmony->setProperty(mu::engraving::Pid::PLAY, false);
+                }
+            }
+        }
     }
 
     ~ScopedCanonicalNotePlayback()
@@ -205,10 +340,14 @@ public:
         for (const auto& [note, play] : m_changedNotes) {
             note->setPlay(play);
         }
+        for (mu::engraving::Harmony* harmony : m_mutedChordSymbols) {
+            harmony->setProperty(mu::engraving::Pid::PLAY, true);
+        }
     }
 
 private:
     std::vector<std::pair<mu::engraving::Note*, bool> > m_changedNotes;
+    std::vector<mu::engraving::Harmony*> m_mutedChordSymbols;
 };
 
 void mergeMeasureRanges(std::vector<MeasureRange>& ranges)
@@ -1092,9 +1231,24 @@ std::vector<const MidiExportedFile::TraversalSegment*> segmentsForTick(const Mid
     return result;
 }
 
+// Where coordinated manifest assembly stopped, and the score events it was checking.
+struct ManifestFailure {
+    enum class Stage {
+        None,
+        OrnamentTargets,
+        MissingTraversal,
+        OccurrenceCount,
+        UnresolvedAlias,
+        Other,
+    };
+    Stage stage = Stage::None;
+    std::vector<std::string> scoreEventIds;
+};
+
 bool buildManifestModel(const PianomaniaExportResult& result,
                         std::vector<BuiltOrnamentDefinition>& ornamentDefinitions,
-                        std::vector<BuiltFile>& builtFiles)
+                        std::vector<BuiltFile>& builtFiles,
+                        ManifestFailure& failure)
 {
     std::map<std::string, const CanonicalEvent*> canonical;
     for (const CanonicalEvent& event : result.canonicalEvents) {
@@ -1130,6 +1284,10 @@ bool buildManifestModel(const PianomaniaExportResult& result,
             LOGE() << "Each score-declared ornament attack must have one stable target origin: key="
                    << event.heardMidiKey << ", start=" << event.startTick
                    << ", origins=[" << origins << "]";
+            failure.stage = ManifestFailure::Stage::OrnamentTargets;
+            for (const MidiExportedFile::Origin& origin : event.origins) {
+                failure.scoreEventIds.push_back(origin.scoreEventId);
+            }
             return false;
         }
         baseOrnamentsByTarget[event.origins.front().scoreEventId].push_back(&event);
@@ -1223,6 +1381,7 @@ bool buildManifestModel(const PianomaniaExportResult& result,
             const auto segments = segmentsForTick(file, tickIt->second);
             if (segments.empty()) {
                 LOGE() << "Variant canonical event has no traversal segment: " << event.scoreEventId;
+                failure = { ManifestFailure::Stage::MissingTraversal, { event.scoreEventId } };
                 return false;
             }
             auto audibleIt = visualAudibleByScoreId.find(event.scoreEventId);
@@ -1242,6 +1401,7 @@ bool buildManifestModel(const PianomaniaExportResult& result,
                     LOGE() << "Direct attack detail: key=" << source.heardMidiKey
                            << ", start=" << source.startTick << ", end=" << source.endTick;
                 }
+                failure = { ManifestFailure::Stage::OccurrenceCount, { event.scoreEventId } };
                 return false;
             }
             for (size_t i = 0; i < segments.size(); ++i) {
@@ -1285,6 +1445,7 @@ bool buildManifestModel(const PianomaniaExportResult& result,
                 || targetIt->second.size() != segments.size()) {
                 LOGE() << "Canonical alias cannot resolve its shared audible attack: "
                        << event->scoreEventId;
+                failure = { ManifestFailure::Stage::UnresolvedAlias, { event->scoreEventId } };
                 return false;
             }
             for (size_t i = 0; i < segments.size(); ++i) {
@@ -1315,6 +1476,7 @@ bool buildManifestModel(const PianomaniaExportResult& result,
             const auto& definitions = definitionsIt->second;
             if (segments.empty() || audibleIndices.size() != segments.size() * definitions.size()) {
                 LOGE() << "Ornament occurrence count disagrees with traversal for target " << target;
+                failure = { ManifestFailure::Stage::Other, { target } };
                 return false;
             }
             for (size_t occurrenceIndex = 0; occurrenceIndex < segments.size(); ++occurrenceIndex) {
@@ -1365,11 +1527,11 @@ QJsonObject occurrenceJson(const BuiltOccurrence& occurrence, bool ornament)
     return object;
 }
 
-bool buildManifestJson(PianomaniaExportResult& result)
+bool buildManifestJson(PianomaniaExportResult& result, ManifestFailure& failure)
 {
     std::vector<BuiltOrnamentDefinition> ornamentDefinitions;
     std::vector<BuiltFile> files;
-    if (!buildManifestModel(result, ornamentDefinitions, files)) {
+    if (!buildManifestModel(result, ornamentDefinitions, files, failure)) {
         return false;
     }
 
@@ -1500,6 +1662,116 @@ bool buildManifestJson(PianomaniaExportResult& result)
     result.manifestJson = QJsonDocument(root).toJson(QJsonDocument::Compact).toStdString() + "\n";
     return true;
 }
+
+// The first measure Composer numbers as bar (counted from 1), or null.
+const mu::engraving::Measure* measureShowingBar(const mu::engraving::Score* score, int bar)
+{
+    for (const mu::engraving::Measure* measure = score->firstMeasure(); measure; measure = measure->nextMeasure()) {
+        if (measure->no() + 1 == bar) {
+            return measure;
+        }
+    }
+    return nullptr;
+}
+
+void locateBar(ExportProblem& problem, const mu::engraving::Measure* measure)
+{
+    if (!measure) {
+        return;
+    }
+    problem.bar = measure->no() + 1;
+    int index = 0;
+    for (const mu::engraving::Measure* each = measure->score()->firstMeasure(); each && each != measure; each = each->nextMeasure()) {
+        ++index;
+    }
+    problem.measureIndex = index;
+}
+
+const mu::engraving::Volta* voltaAt(const mu::engraving::Score* score, const mu::engraving::Fraction& tick)
+{
+    for (const auto& interval : score->spannerMap().findOverlapping(tick.ticks(), tick.ticks())) {
+        const mu::engraving::Spanner* spanner = interval.value;
+        if (spanner && spanner->isVolta() && spanner->tick() <= tick && tick < spanner->tick2()) {
+            return mu::engraving::toVolta(spanner);
+        }
+    }
+    return nullptr;
+}
+
+// The first ending bracket that covers several passes, such as "1, 2.".
+const mu::engraving::Volta* sharedEnding(const mu::engraving::Score* score)
+{
+    const mu::engraving::Volta* first = nullptr;
+    for (const auto& [tick, spanner] : score->spannerMap().map()) {
+        if (spanner && spanner->isVolta() && mu::engraving::toVolta(spanner)->endings().size() > 1
+            && (!first || spanner->tick() < first->tick())) {
+            first = mu::engraving::toVolta(spanner);
+        }
+    }
+    return first;
+}
+
+// Names the notation the manifest checks stopped at, from the written note they were checking.
+// The manifest names notes by their public identities; the records keep the
+// MEI export's own, so the failing note is found through the identity map.
+ExportProblem classifyManifestFailure(const ManifestFailure& failure,
+                                      const std::vector<mu::iex::mei::PmMeiNoteRecord>& records,
+                                      const QHash<QString, QString>& sourceToCanonical)
+{
+    ExportProblem problem;
+    const mu::engraving::Note* note = nullptr;
+    if (!failure.scoreEventIds.empty()) {
+        const QString canonical = QString::fromStdString(failure.scoreEventIds.front());
+        const auto record = std::find_if(records.begin(), records.end(),
+                                         [&sourceToCanonical, &canonical](const mu::iex::mei::PmMeiNoteRecord& candidate) {
+            // The map's keys drop the MEI identity's "mscore-" prefix.
+            const QString source = QString::fromStdString(candidate.scoreEventId);
+            return source.startsWith(u"mscore-") && sourceToCanonical.value(source.mid(7)) == canonical;
+        });
+        note = record == records.end() ? nullptr : record->note;
+    }
+    if (!note) {
+        return problem;
+    }
+    const mu::engraving::Chord* chord = note->chord();
+    locateBar(problem, chord->measure());
+
+    switch (failure.stage) {
+    case ManifestFailure::Stage::UnresolvedAlias:
+        if (const mu::engraving::Tie* tie = note->tieBack(); tie && tie->startNote()) {
+            const mu::engraving::Note* start = tie->startNote();
+            const mu::engraving::Volta* ending = voltaAt(note->score(), note->tick());
+            problem.kind = ending && ending != voltaAt(note->score(), start->tick())
+                           ? ExportProblem::Kind::TieIntoEnding : ExportProblem::Kind::TieOverRepeat;
+            locateBar(problem, start->chord()->measure());
+        }
+        break;
+    case ManifestFailure::Stage::OccurrenceCount:
+        if (chord->isGrace()) {
+            problem.kind = chord->isGraceAfter() ? ExportProblem::Kind::GraceNoteAfter : ExportProblem::Kind::LongGraceNote;
+        }
+        break;
+    case ManifestFailure::Stage::MissingTraversal:
+        // A shared bracket miscounts the passes, so the note that has no pass
+        // can sit in a later ending than the bracket itself.
+        if (const mu::engraving::Volta* ending = sharedEnding(note->score())) {
+            problem.kind = ExportProblem::Kind::SharedEnding;
+            problem.label = ending->beginText().toStdString();
+            locateBar(problem, ending->startMeasure());
+        }
+        break;
+    case ManifestFailure::Stage::OrnamentTargets:
+        if (const mu::engraving::Ornament* ornament = chord->findOrnament(); ornament && chord->notes().size() > 1) {
+            problem.kind = ExportProblem::Kind::OrnamentOnChord;
+            problem.label = ornament->subtypeUserName().translated().toStdString();
+        }
+        break;
+    case ManifestFailure::Stage::Other:
+    case ManifestFailure::Stage::None:
+        break;
+    }
+    return problem;
+}
 }
 
 namespace mu::project::pianomania {
@@ -1601,12 +1873,12 @@ bool mu::project::pianomania::writeMidiFile(mu::engraving::Score* score, const m
     return ok;
 }
 
-muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBundle(
-    mu::engraving::Score* score,
-    const muse::io::path_t& sourcePath,
-    const muse::io::path_t& basePath,
-    const muse::io::path_t& meiPath,
-    bool exportRpns)
+namespace {
+muse::RetVal<PianomaniaExportResult> exportCoordinatedBundle(mu::engraving::Score* score,
+                                                             const muse::io::path_t& sourcePath,
+                                                             const muse::io::path_t& basePath,
+                                                             const muse::io::path_t& meiPath,
+                                                             bool exportRpns)
 {
     muse::RetVal<PianomaniaExportResult> rv;
     if (!score || sourcePath.empty() || basePath.empty() || meiPath.empty()) {
@@ -1621,9 +1893,9 @@ muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBu
         return rv;
     }
 
-    const std::string topologyError = validateVisibleScoreTopology(score);
-    if (!topologyError.empty()) {
-        rv.ret = muse::make_ret(muse::Ret::Code::UnknownError, topologyError);
+    if (std::optional<ExportProblem> shapeProblem = scoreShapeProblem(score)) {
+        rv.ret = muse::make_ret(muse::Ret::Code::UnknownError, shapeProblem->reason);
+        rv.val.problem = std::move(shapeProblem);
         return rv;
     }
 
@@ -1649,6 +1921,11 @@ muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBu
     if (!wroteCanonicalMei || !buildCanonicalEvents(canonicalRecords, rv.val.canonicalEvents)) {
         rv.ret = muse::make_ret(muse::Ret::Code::UnknownError,
                                 std::string("Failed to build coordinated Pianomania MEI identities"));
+        if (wroteCanonicalMei && canonicalRecords.empty()) {
+            ExportProblem problem;
+            problem.kind = ExportProblem::Kind::NoNotes;
+            rv.val.problem = problem;
+        }
         return rv;
     }
     std::unique_ptr<mu::engraving::MasterScore> noRepeatScore;
@@ -1768,9 +2045,11 @@ muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBu
         }
     }
 
-    if (!buildManifestJson(rv.val)) {
+    ManifestFailure manifestFailure;
+    if (!buildManifestJson(rv.val, manifestFailure)) {
         rv.ret = muse::make_ret(muse::Ret::Code::UnknownError,
                                 std::string("Failed to assemble Pianomania export manifest v3"));
+        rv.val.problem = classifyManifestFailure(manifestFailure, canonicalRecords, sourceToCanonical);
         return rv;
     }
     if (containsMuseScoreIdentity(rv.val.manifestJson)) {
@@ -1787,6 +2066,18 @@ muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBu
     if (!mu::project::notationcompatibility::admits(compatibilityReport)) {
         rv.ret = muse::make_ret(muse::Ret::Code::UnknownError,
             mu::project::notationcompatibility::fatalSummary(compatibilityReport).toStdString());
+        // Every fatal finding carries its sentence; the first is the earliest bar, whole-score ones first.
+        const QList<mu::project::notationcompatibility::FatalProblem> refusals
+            = mu::project::notationcompatibility::fatalProblems(compatibilityReport);
+        ExportProblem problem;
+        if (!refusals.isEmpty()) {
+            problem.kind = ExportProblem::Kind::CompatibilityRejected;
+            problem.explanation = refusals.first().explanation.toStdString();
+            if (refusals.first().bar > 0) {
+                locateBar(problem, measureShowingBar(score, refusals.first().bar));
+            }
+        }
+        rv.val.problem = problem;
         return rv;
     }
     // Compatibility metadata carries source IDs; canonical identity validation above
@@ -1829,6 +2120,27 @@ muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBu
     rv.ret = muse::make_ret(muse::Ret::Code::Ok);
     return rv;
 }
+}
+
+muse::RetVal<PianomaniaExportResult> mu::project::pianomania::exportPianomaniaBundle(
+    mu::engraving::Score* score,
+    const muse::io::path_t& sourcePath,
+    const muse::io::path_t& basePath,
+    const muse::io::path_t& meiPath,
+    bool exportRpns)
+{
+    muse::RetVal<PianomaniaExportResult> rv = exportCoordinatedBundle(score, sourcePath, basePath, meiPath, exportRpns);
+    if (!rv.ret) {
+        if (!rv.val.problem) {
+            rv.val.problem = ExportProblem();
+        }
+        if (rv.val.problem->reason.empty()) {
+            rv.val.problem->reason = rv.ret.text();
+        }
+        LOGE() << "Pianomania export refused (" << describeExportProblem(*rv.val.problem) << "): " << rv.val.problem->reason;
+    }
+    return rv;
+}
 
 bool mu::project::pianomania::writePianomaniaManifest(const muse::io::path_t& path,
                                                        const PianomaniaExportResult& result)
@@ -1842,4 +2154,136 @@ bool mu::project::pianomania::writePianomaniaManifest(const muse::io::path_t& pa
     }
     const qint64 expected = static_cast<qint64>(result.manifestJson.size());
     return file.write(result.manifestJson.data(), expected) == expected;
+}
+
+std::string mu::project::pianomania::describeExportProblem(const ExportProblem& problem)
+{
+    static const std::map<ExportProblem::Kind, const char*> names {
+        { ExportProblem::Kind::NoNotes, "no_notes" },
+        { ExportProblem::Kind::HandParts, "hand_parts" },
+        { ExportProblem::Kind::OtherInstruments, "other_instruments" },
+        { ExportProblem::Kind::ExtraStaves, "extra_staves" },
+        { ExportProblem::Kind::TieIntoEnding, "tie_into_ending" },
+        { ExportProblem::Kind::TieOverRepeat, "tie_over_repeat" },
+        { ExportProblem::Kind::LongGraceNote, "long_grace_note" },
+        { ExportProblem::Kind::GraceNoteAfter, "grace_note_after" },
+        { ExportProblem::Kind::SharedEnding, "shared_ending" },
+        { ExportProblem::Kind::OrnamentOnChord, "ornament_on_chord" },
+        { ExportProblem::Kind::CompatibilityRejected, "compatibility_rejected" },
+        { ExportProblem::Kind::Unsupported, "unsupported" },
+    };
+    std::string text = names.at(problem.kind);
+    if (problem.bar > 0) {
+        text += " bar=" + std::to_string(problem.bar);
+    }
+    for (const ExportProblem::PartRef& part : problem.parts) {
+        text += " part=\"" + part.name + "\"" + (part.hidden ? "(hidden)" : "");
+    }
+    for (const ExportProblem::PartRef& part : problem.keep) {
+        text += " keep=\"" + part.name + "\"";
+    }
+    if (problem.staffCount > 0) {
+        text += " staves=" + std::to_string(problem.staffCount);
+    }
+    if (!problem.label.empty()) {
+        text += " label=\"" + problem.label + "\"";
+    }
+    return text;
+}
+
+namespace {
+// A refusal Composer can't trace to the score, with its cause for the log.
+ExportProblem refusalFor(std::string reason)
+{
+    ExportProblem problem;
+    problem.reason = std::move(reason);
+    return problem;
+}
+}
+
+std::optional<ExportProblem> mu::project::pianomania::checkComposerExport(mu::engraving::MasterScore* score)
+{
+    if (!score) {
+        return refusalFor("No score to check");
+    }
+    // The shape is checked on the player's own score: its fixes edit that score.
+    if (std::optional<ExportProblem> shapeProblem = scoreShapeProblem(score)) {
+        return shapeProblem;
+    }
+    std::unique_ptr<mu::engraving::MasterScore> snapshot(score->clone());
+    if (!snapshot) {
+        return refusalFor("Could not copy the score to check its export");
+    }
+    prepareComposerScore(snapshot.get());
+    QTemporaryDir workspace;
+    if (!workspace.isValid()) {
+        return refusalFor("Could not create the export check workspace");
+    }
+    const QString base = workspace.path() + "/song";
+    const muse::RetVal<PianomaniaExportResult> result = exportPianomaniaBundle(
+        snapshot.get(), muse::io::path_t("composer.mscz"), muse::io::path_t(base), muse::io::path_t(base + ".mei"), false);
+    if (!result.ret) {
+        return result.val.problem;
+    }
+    return std::nullopt;
+}
+
+bool mu::project::pianomania::combineHandParts(mu::engraving::Score* score, const ExportProblem& problem)
+{
+    using namespace mu::engraving;
+    if (!score || problem.kind != ExportProblem::Kind::HandParts || problem.parts.size() != 2) {
+        return false;
+    }
+    auto partWithId = [score](const std::string& id) -> Part* {
+        for (Part* part : score->parts()) {
+            if (part->id().toStdString() == id) {
+                return part;
+            }
+        }
+        return nullptr;
+    };
+    Part* upper = partWithId(problem.parts[0].id);
+    Part* lower = partWithId(problem.parts[1].id);
+    Measure* firstMeasure = score->firstMeasure();
+    Segment* start = firstMeasure ? firstMeasure->first(SegmentType::ChordRest) : nullptr;
+    if (!upper || !lower || upper == lower || upper->nstaves() != 1 || lower->nstaves() != 1 || !start) {
+        return false;
+    }
+
+    // Copy the lower hand's music the way Copy does, so its notes, ties, slurs,
+    // dynamics and clef changes all come across.
+    Staff* source = lower->staff(0);
+    score->deselectAll();
+    score->selection().setRange(start, nullptr, source->idx(), source->idx() + 1);
+    const muse::ByteArray music = score->selection().mimeData();
+    score->deselectAll();
+    if (music.empty()) {
+        return false;
+    }
+
+    Staff* added = Factory::createStaff(upper);
+    added->setStaffType(Fraction(0, 1), *source->staffType(Fraction(0, 1)));
+    added->setDefaultClefType(source->defaultClefType());
+    const KeyList keys = *source->keyList();
+    score->undoInsertStaff(added, 1, true);
+    score->adjustKeySigs(added->idx(), added->idx() + 1, keys);
+    upper->instrument()->setClefType(1, source->defaultClefType());
+
+    XmlReader reader(music);
+    if (!score->pasteStaff(reader, start, added->idx())) {
+        return false;
+    }
+    score->deselectAll();
+    EditPart::removeParts(score, { lower });
+
+    Staff* top = upper->staff(0);
+    if (top->bracketType(0) != BracketType::BRACE) {
+        score->undoAddBracket(top, 0, BracketType::BRACE, 2);
+    }
+    score->updateBracesAndBarlines(upper, 1);
+    const String name = upper->instrument()->trackName();
+    if (!name.isEmpty() && name != upper->partName()) {
+        score->undo(new ChangePart(upper, new Instrument(*upper->instrument()), name));
+    }
+    return true;
 }
