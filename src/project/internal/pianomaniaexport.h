@@ -22,6 +22,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -125,6 +126,56 @@ struct CanonicalEvent {
     std::string aliasReason;
 };
 
+// Why a score can't be exported, in terms of what the player wrote, so
+// Composer can name the cause, the bar and the fix.
+struct ExportProblem {
+    enum class Kind {
+        NoNotes,
+        // Two one-staff keyboard parts, one per hand (MIDI with a channel per hand).
+        HandParts,
+        // Parts beside the piano: shown, or hidden above it.
+        OtherInstruments,
+        // One part with more than two shown staves.
+        ExtraStaves,
+        TieIntoEnding,
+        TieOverRepeat,
+        LongGraceNote,
+        GraceNoteAfter,
+        // One ending bracket that covers several passes, such as "1, 2".
+        SharedEnding,
+        // A trill or another ornament on a chord of several notes.
+        OrnamentOnChord,
+        // The notation-compatibility admission refused the score: explanation says why and what to change.
+        CompatibilityRejected,
+        // Any other refusal. The bar is named when it is known.
+        Unsupported,
+    };
+
+    struct PartRef {
+        std::string id;
+        std::string name;
+        bool hidden = false;
+    };
+
+    Kind kind = Kind::Unsupported;
+    // The bar the player sees, counted as Composer numbers bars. 0 when the cause is the whole score.
+    int bar = 0;
+    // The bar's position among the score's measures, from 0; -1 with no bar.
+    int measureIndex = -1;
+    // HandParts: the upper part, then the lower. OtherInstruments: the parts to remove.
+    // ExtraStaves: the part.
+    std::vector<PartRef> parts;
+    // OtherInstruments: the piano part, or the two hand parts, that stay.
+    std::vector<PartRef> keep;
+    int staffCount = 0;
+    // OrnamentOnChord: the ornament's name, such as "Trill". SharedEnding: the bracket's text, such as "1, 2.".
+    std::string label;
+    // CompatibilityRejected: the report's first refusal as one sentence, its cause and then its fix.
+    std::string explanation;
+    // The internal cause, for the log only.
+    std::string reason;
+};
+
 struct PianomaniaExportResult {
     std::string source;
     muse::io::path_t basePath;
@@ -133,6 +184,8 @@ struct PianomaniaExportResult {
     std::vector<CanonicalEvent> canonicalEvents;
     std::vector<MidiExportedFile> files;
     std::string manifestJson;
+    // Set when the export fails.
+    std::optional<ExportProblem> problem;
 };
 
 RepeatExportInfo analyzeRepeatExportInfo(mu::engraving::Score* score);
@@ -145,4 +198,15 @@ muse::RetVal<PianomaniaExportResult> exportPianomaniaBundle(mu::engraving::Score
                                                             const muse::io::path_t& meiPath,
                                                             bool exportRpns);
 bool writePianomaniaManifest(const muse::io::path_t& path, const PianomaniaExportResult& result);
+
+// One line for logs: the kind, the bar and the parts.
+std::string describeExportProblem(const ExportProblem& problem);
+
+// Runs the Composer export on a prepared copy of the score and writes nothing the
+// player keeps. Returns why the score can't be exported, or nothing when it can.
+std::optional<ExportProblem> checkComposerExport(mu::engraving::MasterScore* score);
+
+// Moves the lower hand part's staff into the upper hand part, below its staff, and
+// removes the lower part. The caller owns the undo step.
+bool combineHandParts(mu::engraving::Score* score, const ExportProblem& problem);
 }

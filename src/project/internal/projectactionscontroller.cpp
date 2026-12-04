@@ -27,6 +27,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QStandardPaths>
 #include <QRegularExpression>
@@ -34,6 +35,7 @@
 #include "composerpackage.h"
 #include "composerbackgrounddialog.h"
 #include "composersongdetails.h"
+#include "composerexportproblemdialog.h"
 #include "composersession.h"
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "platform/pianomaniagame.h"
@@ -49,6 +51,9 @@
 #include <QUrlQuery>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <optional>
+#include <set>
 
 #include "async/async.h"
 #include "defer.h"
@@ -1167,11 +1172,92 @@ bool ProjectActionsController::editComposerSongDetails()
     return true;
 }
 
+void ProjectActionsController::showComposerExportProblem(QWidget* parent, const pianomania::ExportProblem& problem)
+{
+    LOGW() << "Pianomania export refused (" << pianomania::describeExportProblem(problem) << "): " << problem.reason;
+    if (composer::showExportProblem(parent, problem, false) == composer::ExportProblemAction::ShowBar) {
+        const auto navigation = compatibilityNavigation(globalContext(), currentNotation());
+        if (navigation.navigate) navigation.navigate(problem.measureIndex, true);
+    }
+}
+
+// Runs the export's own checks before the player fills in Song details. A
+// problem Composer can fix in one step is offered once; any other problem
+// names its bar and stops the export.
+bool ProjectActionsController::resolveComposerExportProblems(QWidget* parent)
+{
+    using Kind = pianomania::ExportProblem::Kind;
+    std::set<Kind> attempted;
+    for (;;) {
+        const auto notation = currentNotation();
+        const auto masterNotation = currentMasterNotation();
+        if (!notation || !masterNotation || !masterNotation->masterScore()) return false;
+        std::optional<pianomania::ExportProblem> problem;
+        {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+            problem = pianomania::checkComposerExport(masterNotation->masterScore());
+        }
+        if (!problem) return true;
+        LOGI() << "Composer export check: " << pianomania::describeExportProblem(*problem) << ": " << problem->reason;
+
+        const bool fixable = (problem->kind == Kind::HandParts || problem->kind == Kind::OtherInstruments)
+                             && attempted.count(problem->kind) == 0;
+        const auto action = composer::showExportProblem(parent, *problem, fixable);
+        if (action == composer::ExportProblemAction::ShowBar) {
+            const auto navigation = compatibilityNavigation(globalContext(), notation);
+            if (navigation.navigate) navigation.navigate(problem->measureIndex, true);
+            return false;
+        }
+        if (action != composer::ExportProblemAction::Fix || !fixable) return false;
+        attempted.insert(problem->kind);
+
+        if (notation->interaction()) {
+            notation->interaction()->clearSelection();
+            notation->interaction()->noteInput()->endNoteInput(true);
+        }
+        if (problem->kind == Kind::OtherInstruments) {
+            muse::IDList ids;
+            for (const auto& part : problem->parts) ids.push_back(muse::ID(part.id));
+            masterNotation->parts()->removeParts(ids);
+            continue;
+        }
+        const auto undoStack = masterNotation->notation()->undoStack();
+        undoStack->prepareChanges(TranslatableString("undoableAction", "Combine into one piano"));
+        if (pianomania::combineHandParts(masterNotation->masterScore(), *problem)) {
+            undoStack->commitChanges();
+        } else {
+            LOGE() << "Could not combine the hand parts: " << pianomania::describeExportProblem(*problem);
+            undoStack->rollbackChanges();
+        }
+    }
+}
+
+// Asks the Pianomania account service whether the signed-in account can export.
+bool ProjectActionsController::confirmMasterworks(QWidget* parent)
+{
+    for (;;) {
+        try {
+            composer::requireMasterworks(parent);
+            return true;
+        } catch (const composer::MasterworksRequired&) {
+            if (composer::showMasterworksRequired(parent, composer::currentEmail()) != composer::MasterworksAction::SwitchAccount
+                || !composer::switchAccount(parent)) {
+                return false;
+            }
+        }
+    }
+}
+
 void ProjectActionsController::exportComposer()
 {
     QWidget* parent = QApplication::activeWindow();
     try {
         auto notation = currentNotation();
+        if (!notation || !notation->elements()->msScore()) return;
+        if (!resolveComposerExportProblems(parent)) return;
+        if (!confirmMasterworks(parent)) return;
+        notation = currentNotation();
         if (!notation || !notation->elements()->msScore()) return;
         if (!editComposerSongDetails()) return;
         auto sourceCompatibility = notationcompatibility::inventoryScore(notation->elements()->msScore(),
@@ -1205,15 +1291,9 @@ void ProjectActionsController::exportComposer()
         auto result = pianomania::exportPianomaniaBundle(snapshot.get(), muse::io::path_t("composer.mscz"),
             muse::io::path_t(base), muse::io::path_t(base + ".mei"), false);
         if (!result.ret) {
-            if (result.ret.text().rfind("Score compatibility admission rejected:", 0) == 0) {
-                LOGE() << result.ret.text();
-                throw std::runtime_error("Pianomania couldn’t read this score. Check the score before trying again.");
-            }
-            if (result.ret.text().rfind("Coordinated Pianomania export", 0) == 0) {
-                LOGE() << result.ret.text();
-                throw std::runtime_error("Couldn’t export this score for Pianomania. Please try again.");
-            }
-            throw std::runtime_error("The score could not be exported for Pianomania.");
+            if (!result.val.problem) throw std::runtime_error("The score could not be exported for Pianomania.");
+            showComposerExportProblem(parent, *result.val.problem);
+            return;
         }
         if (!pianomania::writePianomaniaManifest(muse::io::path_t(temporary.path() + "/manifest.json"), result.val))
             throw std::runtime_error("Could not create the export manifest.");
@@ -1297,6 +1377,11 @@ void ProjectActionsController::exportComposer()
         if (saved.clickedButton() == reveal) {
             const Ret result = interactive()->revealInFileBrowser(destination);
             if (!result) QMessageBox::warning(parent, "Pianomania Composer", QString::fromStdString(result.text()));
+        }
+    } catch (const composer::MasterworksRequired&) {
+        // The account lost Masterworks after the check before Song details.
+        if (composer::showMasterworksRequired(parent, composer::currentEmail()) == composer::MasterworksAction::SwitchAccount) {
+            composer::switchAccount(parent);
         }
     } catch (const std::exception& error) {
         QMessageBox::warning(parent, "Pianomania Composer", QString::fromUtf8(error.what()));

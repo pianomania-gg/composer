@@ -176,6 +176,8 @@ QJsonObject post(const QUrl& url, const QByteArray& body, QWidget* parent, const
     QByteArray bytes = reply->readAll();
     if (reply->error() != QNetworkReply::NoError || status != 200 || bytes.size() > 32768) {
         if (status == 401 || status == 400) throw std::runtime_error("Composer couldn't confirm your login. Log out, then log in again.");
+        // Composer's own service refuses an account without Masterworks.
+        if (status == 403 && url.toString().startsWith(service() + "/api/composer/")) throw MasterworksRequired();
         if (status == 403) throw std::runtime_error("Composer is not enabled for this account.");
         if (status == 404) throw std::runtime_error("Composer login is not enabled on this server.");
         if (status == 429) throw std::runtime_error("Too many Composer requests. Wait a minute and try again.");
@@ -291,6 +293,18 @@ QJsonObject sessionFromFirebaseResponses(const QJsonObject& exchange, const QJso
             {"email", users[0].toObject()["email"]}};
 }
 QString currentUid() { load(); return session.value("uid").toString(); }
+QString currentEmail() { load(); return session.value("email").toString(); }
+void requireMasterworks(QWidget* parent) {
+    QByteArray bearer = token(parent);
+    auto result = post(QUrl(service() + "/api/composer/access"), "{}", parent, bearer);
+    if (!result.value("masterworks").isBool()) throw std::runtime_error("The Composer server returned an invalid response.");
+    if (!result.value("masterworks").toBool()) throw MasterworksRequired();
+}
+bool switchAccount(QWidget* parent) {
+    try { signIn(parent, true); return true; }
+    catch (const std::exception& error) { QMessageBox::warning(parent, "Pianomania Composer", QString::fromUtf8(error.what())); }
+    return false;
+}
 QByteArray license(const QString& hash, QWidget* parent) {
     QByteArray bearer = token(parent);
     auto result = post(QUrl(service() + "/api/composer/license"), QJsonDocument(QJsonObject {{"fileHash", hash}}).toJson(QJsonDocument::Compact), parent, bearer);

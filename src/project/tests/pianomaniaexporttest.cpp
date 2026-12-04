@@ -26,8 +26,10 @@
 #include <map>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <QDir>
@@ -43,6 +45,9 @@
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/harmony.h"
+#include "engraving/dom/segment.h"
+#include "engraving/editing/editpart.h"
 #include "engraving/dom/mscore.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/ottava.h"
@@ -58,6 +63,7 @@
 #include "engraving/pm/pmstyle.h"
 #include "engraving/rw/compat/pianomaniaheldnotepitchcurvemigration.h"
 #include "engraving/tests/utils/scorerw.h"
+#include "project/internal/composerexportproblemdialog.h"
 #include "project/internal/pianomaniaexport.h"
 #include "project/internal/pianomaniacompatibility.generated.h"
 #include "engraving/types/types.h"
@@ -2627,4 +2633,224 @@ TEST(Project_PianomaniaCoordinatedExportTest, TremoloWithPlaybackOffPlaysEachWri
     EXPECT_EQ(mei.count(QStringLiteral("<bTrem")), 2);
     EXPECT_EQ(mei.count(QStringLiteral("pm:tremolo-play=\"false\"")), 3);
     EXPECT_EQ(mei.count(QStringLiteral("pm:tremolo-play=\"true\"")), 0);
+}
+
+using mu::project::pianomania::ExportProblem;
+using mu::project::pianomania::checkComposerExport;
+using mu::project::pianomania::combineHandParts;
+using mu::project::pianomania::describeExportProblem;
+namespace composer = mu::project::composer;
+
+namespace {
+struct ExportPreflightCase {
+    const char* fixture;
+    ExportProblem::Kind kind;
+    int bar;
+    const char* message;
+    // The button that fixes it in one step, when Composer offers one.
+    const char* fix = "";
+};
+
+std::unique_ptr<mu::engraving::MasterScore> readPreflightFixture(const char* name)
+{
+    return std::unique_ptr<mu::engraving::MasterScore>(mu::engraving::ScoreRW::readScore(
+        muse::String::fromUtf8(project_test_DATA_ROOT) + u"/src/project/tests/data/pianomania-preflight-"
+        + muse::String::fromUtf8(name) + u".mscx", true));
+}
+
+// Each written note as (staff, tick, pitch), so a moved part can be compared with where it came from.
+std::multiset<std::tuple<size_t, int, int>> writtenNotes(const mu::engraving::Score* score, const std::map<size_t, size_t>& staffMap)
+{
+    std::multiset<std::tuple<size_t, int, int>> notes;
+    for (const mu::engraving::Segment* segment = score->firstSegment(mu::engraving::SegmentType::ChordRest); segment;
+         segment = segment->next1(mu::engraving::SegmentType::ChordRest)) {
+        for (mu::engraving::EngravingItem* item : segment->elist()) {
+            if (!item || !item->isChord() || !staffMap.count(item->staffIdx())) {
+                continue;
+            }
+            for (const mu::engraving::Note* note : mu::engraving::toChord(item)->notes()) {
+                notes.emplace(staffMap.at(item->staffIdx()), segment->tick().ticks(), note->pitch());
+            }
+        }
+    }
+    return notes;
+}
+}
+
+class Project_PianomaniaExportPreflightTest : public ::testing::TestWithParam<ExportPreflightCase> {};
+
+// Test value: Detects a refusal that reaches the player as "The score could not be
+// exported for Pianomania." after they have filled in Song details, chosen a
+// background and a save location: the check must name the cause and the fix, the bar
+// when there is one, and the part a one-step fix acts on.
+TEST_P(Project_PianomaniaExportPreflightTest, NamesTheCauseBarAndFix)
+{
+    ScopedMScoreTestMode productionScoreSerialization(false);
+    const ExportPreflightCase& param = GetParam();
+    std::unique_ptr<mu::engraving::MasterScore> score = readPreflightFixture(param.fixture);
+    ASSERT_NE(score, nullptr);
+
+    const std::optional<ExportProblem> problem = checkComposerExport(score.get());
+    ASSERT_TRUE(problem.has_value());
+    EXPECT_EQ(problem->kind, param.kind) << describeExportProblem(*problem) << ": " << problem->reason;
+    EXPECT_EQ(problem->bar, param.bar);
+    EXPECT_EQ(problem->measureIndex, param.bar - 1);
+    const composer::ExportProblemText text = composer::exportProblemText(*problem);
+    EXPECT_EQ(text.message.toStdString(), param.message);
+    EXPECT_EQ(text.fixLabel.toStdString(), param.fix);
+}
+
+INSTANTIATE_TEST_SUITE_P(ScoreShapesAndNotation, Project_PianomaniaExportPreflightTest, ::testing::Values(
+    ExportPreflightCase { "hand-parts", ExportProblem::Kind::HandParts, 0,
+                          "Pianomania requires one piano part. Combine “Piano, Right Hand” and “Piano, Left Hand” into one?", "Combine" },
+    ExportPreflightCase { "voice-and-piano", ExportProblem::Kind::OtherInstruments, 0,
+                          "Pianomania requires one piano part.", "Remove Voice" },
+    ExportPreflightCase { "hidden-part-above", ExportProblem::Kind::OtherInstruments, 0,
+                          "Pianomania requires one piano part.", "Remove Voice" },
+    ExportPreflightCase { "three-staves", ExportProblem::Kind::ExtraStaves, 0,
+                          "Pianomania requires two staves. Please delete one." },
+    ExportPreflightCase { "tie-into-endings", ExportProblem::Kind::TieIntoEnding, 2,
+                          "The tie in bar 2 runs into a repeat ending, which Pianomania can’t play: remove the tie and repeat the note in each ending." },
+    ExportPreflightCase { "tie-over-repeat", ExportProblem::Kind::TieOverRepeat, 2,
+                          "The tie in bar 2 crosses a repeat barline, which Pianomania can’t play: remove the tie and repeat the note after the barline." },
+    ExportPreflightCase { "long-grace", ExportProblem::Kind::LongGraceNote, 1,
+                          "Pianomania can’t play the long grace note (no slash) in bar 1: write it out as a regular note." },
+    ExportPreflightCase { "grace-after", ExportProblem::Kind::GraceNoteAfter, 1,
+                          "Pianomania can’t play the grace note after the note in bar 1: write it out as a regular note." },
+    ExportPreflightCase { "shared-ending", ExportProblem::Kind::SharedEnding, 2,
+                          "Pianomania plays one pass per ending, so split the “1.-2.” ending in bar 2 into one ending for each pass." },
+    ExportPreflightCase { "trill-chord", ExportProblem::Kind::OrnamentOnChord, 1,
+                          "Pianomania can’t play a trill on a chord: in bar 1, keep the note it belongs to and move the chord’s other notes to another voice." },
+    ExportPreflightCase { "no-notes", ExportProblem::Kind::NoNotes, 0, "Add notes to the score, then export it." }
+), [](const ::testing::TestParamInfo<ExportPreflightCase>& info) {
+    std::string name = info.param.fixture;
+    std::replace(name.begin(), name.end(), '-', '_');
+    return name;
+});
+
+// Test value: Detects a notation-compatibility refusal reaching the player as a generic
+// message: the export must show the report's own sentence and offer its bar.
+TEST(Project_PianomaniaExportPreflight, CompatibilityRefusalShowsTheReportSentenceAndBar)
+{
+    ScopedMScoreTestMode productionScoreSerialization(false);
+    std::unique_ptr<mu::engraving::MasterScore> score = readPreflightFixture("chord-symbols");
+    ASSERT_NE(score, nullptr);
+    ASSERT_FALSE(checkComposerExport(score.get()).has_value());
+
+    mu::engraving::Chord* chord = nullptr;
+    for (mu::engraving::Segment* segment = score->firstSegment(mu::engraving::SegmentType::ChordRest); segment;
+         segment = segment->next1(mu::engraving::SegmentType::ChordRest)) {
+        mu::engraving::EngravingItem* element = segment->element(0);
+        if (element && element->isChord() && segment->measure()->no() > 0) {
+            chord = mu::engraving::toChord(element);
+            break;
+        }
+    }
+    ASSERT_NE(chord, nullptr);
+    chord->upNote()->setPitch(109);
+    const int bar = chord->measure()->no() + 1;
+
+    const std::optional<ExportProblem> problem = checkComposerExport(score.get());
+    ASSERT_TRUE(problem.has_value());
+    EXPECT_EQ(problem->kind, ExportProblem::Kind::CompatibilityRejected) << describeExportProblem(*problem) << ": " << problem->reason;
+    EXPECT_EQ(problem->bar, bar);
+    EXPECT_EQ(problem->measureIndex, bar - 1);
+    const composer::ExportProblemText text = composer::exportProblemText(*problem);
+    EXPECT_EQ(text.message, QString("Pianomania can’t play the notes above C8 or below A0 in bar %1: move them into the piano’s range or remove them.")
+              .arg(bar));
+    EXPECT_TRUE(text.fixLabel.isEmpty());
+}
+
+// Test value: Detects "Combine into one piano" losing or moving notes, swapping the
+// hands, leaving a score the export still refuses, or taking more than one undo:
+// a MIDI file with a channel per hand must become one exportable grand staff.
+TEST(Project_PianomaniaExportPreflight, CombineHandPartsMakesOneExportablePianoInOneUndo)
+{
+    ScopedMScoreTestMode productionScoreSerialization(false);
+    std::unique_ptr<mu::engraving::MasterScore> score = readPreflightFixture("hand-parts");
+    ASSERT_NE(score, nullptr);
+    const std::optional<ExportProblem> problem = checkComposerExport(score.get());
+    ASSERT_TRUE(problem.has_value());
+    ASSERT_EQ(problem->kind, ExportProblem::Kind::HandParts);
+    ASSERT_EQ(score->parts().size(), 2u);
+    const auto before = writtenNotes(score.get(), { { 0, 0 }, { 1, 1 } });
+    ASSERT_FALSE(before.empty());
+
+    score->startCmd(muse::TranslatableString::untranslatable("Combine into one piano"));
+    ASSERT_TRUE(combineHandParts(score.get(), *problem));
+    score->endCmd();
+
+    ASSERT_EQ(score->parts().size(), 1u);
+    const mu::engraving::Part* piano = score->parts().front();
+    EXPECT_EQ(piano->nstaves(), 2u);
+    EXPECT_EQ(piano->staff(0)->bracketType(0), mu::engraving::BracketType::BRACE);
+    EXPECT_EQ(writtenNotes(score.get(), { { 0, 0 }, { 1, 1 } }), before);
+    const std::optional<ExportProblem> after = checkComposerExport(score.get());
+    EXPECT_FALSE(after.has_value()) << describeExportProblem(*after) << ": " << after->reason;
+
+    score->undoRedo(true, nullptr);
+    EXPECT_EQ(score->parts().size(), 2u);
+    EXPECT_EQ(writtenNotes(score.get(), { { 0, 0 }, { 1, 1 } }), before);
+}
+
+// Test value: Detects the "Remove …" fix naming the wrong part or leaving the score
+// refused: a voice line beside the piano, shown or hidden above it, must go and
+// leave the piano exportable.
+TEST(Project_PianomaniaExportPreflight, RemovingTheNamedInstrumentsLeavesAnExportablePiano)
+{
+    ScopedMScoreTestMode productionScoreSerialization(false);
+    for (const char* fixture : { "voice-and-piano", "hidden-part-above" }) {
+        std::unique_ptr<mu::engraving::MasterScore> score = readPreflightFixture(fixture);
+        ASSERT_NE(score, nullptr) << fixture;
+        const std::optional<ExportProblem> problem = checkComposerExport(score.get());
+        ASSERT_TRUE(problem.has_value()) << fixture;
+        ASSERT_EQ(problem->kind, ExportProblem::Kind::OtherInstruments) << fixture;
+        std::vector<mu::engraving::Part*> parts;
+        for (mu::engraving::Part* part : score->parts()) {
+            for (const ExportProblem::PartRef& named : problem->parts) {
+                if (part->id().toStdString() == named.id) {
+                    parts.push_back(part);
+                }
+            }
+        }
+        ASSERT_EQ(parts.size(), problem->parts.size()) << fixture;
+
+        score->startCmd(muse::TranslatableString::untranslatable("Remove instruments"));
+        mu::engraving::EditPart::removeParts(score.get(), parts);
+        score->endCmd();
+
+        ASSERT_EQ(score->parts().size(), 1u) << fixture;
+        EXPECT_EQ(score->parts().front()->partName().toStdString(), problem->keep.front().name) << fixture;
+        const std::optional<ExportProblem> after = checkComposerExport(score.get());
+        EXPECT_FALSE(after.has_value()) << fixture << ": " << describeExportProblem(*after) << ": " << after->reason;
+    }
+}
+
+// Test value: Detects chord symbols refusing the score again ("audible event has no
+// score origin") or the export switching off the player's own chord-symbol playback:
+// the game shows no chord symbols, so the export plays the written notes only.
+TEST(Project_PianomaniaExportPreflight, ChordSymbolsExportWithoutTheirPlayback)
+{
+    ScopedMScoreTestMode productionScoreSerialization(false);
+    std::unique_ptr<mu::engraving::MasterScore> score = readPreflightFixture("chord-symbols");
+    ASSERT_NE(score, nullptr);
+    std::vector<const mu::engraving::Harmony*> chordSymbols;
+    for (const mu::engraving::Segment* segment = score->firstSegment(mu::engraving::SegmentType::ChordRest); segment;
+         segment = segment->next1(mu::engraving::SegmentType::ChordRest)) {
+        for (const mu::engraving::EngravingItem* annotation : segment->annotations()) {
+            if (annotation->isHarmony()) {
+                chordSymbols.push_back(mu::engraving::toHarmony(annotation));
+            }
+        }
+    }
+    ASSERT_FALSE(chordSymbols.empty());
+    for (const mu::engraving::Harmony* harmony : chordSymbols) {
+        ASSERT_TRUE(harmony->getProperty(mu::engraving::Pid::PLAY).toBool());
+    }
+
+    const std::optional<ExportProblem> problem = checkComposerExport(score.get());
+    EXPECT_FALSE(problem.has_value()) << describeExportProblem(*problem) << ": " << problem->reason;
+    for (const mu::engraving::Harmony* harmony : chordSymbols) {
+        EXPECT_TRUE(harmony->getProperty(mu::engraving::Pid::PLAY).toBool());
+    }
 }

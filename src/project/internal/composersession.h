@@ -4,6 +4,7 @@
 #include <QString>
 #include <QJsonObject>
 #include <QObject>
+#include <stdexcept>
 class QWidget;
 
 namespace mu::project::composer {
@@ -23,7 +24,19 @@ private:
     QString m_error;
 };
 AccountState* accountState();
+// The signed-in account can't export: it has no Masterworks.
+class MasterworksRequired : public std::runtime_error
+{
+public:
+    MasterworksRequired() : std::runtime_error("Composer is not enabled for this account.") {}
+};
+// Signs in first when no account is saved. Throws MasterworksRequired when the
+// account has no Masterworks, and std::runtime_error when the check can't run.
+void requireMasterworks(QWidget* parent);
+QString currentEmail();
 void showAccount(QWidget* parent);
+// Signs in to another account. Returns false, after telling the player why, when sign-in fails.
+bool switchAccount(QWidget* parent);
 QByteArray license(const QString& hash, QWidget* parent);
 QString currentUid();
 QJsonObject sessionFromFirebaseResponses(const QJsonObject& exchange, const QJsonObject& account,

@@ -56,6 +56,12 @@
 #include "irecentfilescontroller.h"
 #include "iprojectautosaver.h"
 
+class QWidget;
+
+namespace mu::project::pianomania {
+struct ExportProblem;
+}
+
 namespace mu::project {
 class ProjectActionsController : public IProjectFilesController, public muse::mi::IProjectProvider, public muse::Contextable,
     public muse::actions::Actionable, public muse::async::Asyncable
@@ -166,6 +172,9 @@ private:
 
     void exportScore();
     void exportComposer();
+    bool resolveComposerExportProblems(QWidget* parent);
+    bool confirmMasterworks(QWidget* parent);
+    void showComposerExportProblem(QWidget* parent, const pianomania::ExportProblem& problem);
     bool editComposerSongDetails();
     void exportPianomania();
     void exportPianomaniaAssets(const notation::INotationPtr& notation, const muse::io::path_t& basePath,
