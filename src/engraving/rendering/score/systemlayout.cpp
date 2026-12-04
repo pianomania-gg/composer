@@ -2395,19 +2395,43 @@ void setFingeringGroupPlacementAndRelayout(const std::vector<Fingering*>& finger
         // Anchor on the lowest note's digit and stack upward.
         std::reverse(ordered.begin(), ordered.end());
     }
-    // Engraved digit columns read by finger number: the larger number always
-    // sits farther from the staff, even when the voices' pitches say
-    // otherwise (Arietta m9/m19: melody 1 over moved-chord 4 must print as
-    // "4 over 1"). Since the front entry anchors nearest the staff on both
-    // sides, that is simply an ascending stable re-sort; digit-less or tied
-    // labels keep the pitch order.
-    std::stable_sort(ordered.begin(), ordered.end(), [](const Fingering* a, const Fingering* b) {
+    // Engraved digit columns read by finger number so top-to-bottom matches
+    // pitch order on both hands:
+    // - RH above (5 over 1) & LH below (1 over 5): larger digit farther from staff (da < db).
+    // - LH above (2 over 4) & RH below (5 over 1): smaller digit farther from staff (da > db).
+    bool isLeftHandColumn = false;
+    {
+        bool sawLeft = false;
+        bool sawRight = false;
+        for (const Fingering* fingering : ordered) {
+            const Note* note = fingering ? fingering->note() : nullptr;
+            if (!note) {
+                continue;
+            }
+            const Note::PianomaniaHand hand = note->pianomaniaHand();
+            if (hand == Note::PianomaniaHand::Left) {
+                sawLeft = true;
+            } else if (hand == Note::PianomaniaHand::Right) {
+                sawRight = true;
+            } else if (const Chord* chord = note->chord()) {
+                const Part* part = chord->part();
+                if (part && part->nstaves() >= 2 && chord->vStaffIdx() > part->staves().front()->idx()) {
+                    sawLeft = true;
+                } else {
+                    sawRight = true;
+                }
+            }
+        }
+        isLeftHandColumn = sawLeft && !sawRight;
+    }
+    const bool ascendingFromAnchor = (above && !isLeftHandColumn) || (!above && isLeftHandColumn);
+    std::stable_sort(ordered.begin(), ordered.end(), [ascendingFromAnchor](const Fingering* a, const Fingering* b) {
         const int da = pianomaniaFingeringDigit(a);
         const int db = pianomaniaFingeringDigit(b);
         if (da < 0 || db < 0) {
             return false;
         }
-        return da < db;
+        return ascendingFromAnchor ? (da < db) : (da > db);
     });
 
     // Compact the column in both directions: a digit that vanilla autoplace
@@ -4575,6 +4599,49 @@ void SystemLayout::movePianomaniaDynamicsClearOfStems(System* system)
         }
         if (bestDx != 0.0) {
             dynamic->mutldata()->moveX(bestDx);
+        }
+    }
+
+    // Separate colliding sibling dynamics in the same system (e.g. same-beat
+    // fz + p or adjacent-16th sf + pp) so auto-layout never overprints them.
+    if (dynamics.size() >= 2) {
+        std::vector<Dynamic*> orderedDynamics = dynamics;
+        std::stable_sort(orderedDynamics.begin(), orderedDynamics.end(), [](const Dynamic* a, const Dynamic* b) {
+            const Fraction ta = a->tick();
+            const Fraction tb = b->tick();
+            if (ta != tb) {
+                return ta < tb;
+            }
+            return a->pagePos().x() < b->pagePos().x();
+        });
+        for (size_t i = 0; i < orderedDynamics.size(); ++i) {
+            Dynamic* earlier = orderedDynamics[i];
+            if (!earlier->ldata()) {
+                continue;
+            }
+            const RectF earlierRect = earlier->ldata()->bbox().translated(earlier->pagePos());
+            if (earlierRect.isEmpty()) {
+                continue;
+            }
+            const double minGap = 0.35 * earlier->spatium();
+            for (size_t j = i + 1; j < orderedDynamics.size(); ++j) {
+                Dynamic* later = orderedDynamics[j];
+                if (!later->ldata()) {
+                    continue;
+                }
+                const RectF laterRect = later->ldata()->bbox().translated(later->pagePos());
+                if (laterRect.isEmpty()) {
+                    continue;
+                }
+                const bool verticalOverlap = laterRect.bottom() > earlierRect.top() && laterRect.top() < earlierRect.bottom();
+                if (!verticalOverlap) {
+                    continue;
+                }
+                const double overlap = (earlierRect.right() + minGap) - laterRect.left();
+                if (overlap > 0.0 && laterRect.right() > earlierRect.left() - minGap) {
+                    later->mutldata()->moveX(overlap);
+                }
+            }
         }
     }
 }

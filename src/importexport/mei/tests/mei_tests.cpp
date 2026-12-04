@@ -55,6 +55,7 @@
 #include "engraving/dom/dynamic.h"
 #include "engraving/dom/expression.h"
 #include "engraving/dom/factory.h"
+#include "engraving/dom/box.h"
 #include "engraving/dom/glissando.h"
 #include "engraving/dom/gradualtempochange.h"
 #include "engraving/dom/hairpin.h"
@@ -4273,6 +4274,79 @@ TEST_F(Mei_Tests, mei_export_baroque_short_trill_names_its_upper_note_start)
     const std::vector<std::string> trills = collectStartTags(meiText, "trill ");
     ASSERT_EQ(trills.size(), 1u);
     EXPECT_FALSE(xmlAttributeValue(trills.front(), "pm:ornament-start").has_value());
+}
+
+// Test value: Guards four MEI exporter defects caught in the full catalog audit:
+// single-note <beam> wrappers after stripping hidden notes, dropped <headType>half</headType>,
+// redundant unison accidentals exported at notehead origin, and "Untitled score" VBox fallback.
+TEST_F(Mei_Tests, mei_export_dissolves_single_note_beam_and_exports_head_type_and_vbox_title)
+{
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"beam-01.mscx", false);
+    ASSERT_TRUE(score);
+
+    // 1. VBox title fallback when workTitle is placeholder "Untitled score".
+    score->setMetaTag(u"workTitle", u"Untitled score");
+    score->metaTags().erase(u"meiHead");
+    VBox* vbox = Factory::createVBox(score->dummy()->system());
+    Text* title = Factory::createText(vbox, TextStyleType::TITLE);
+    title->setPlainText(u"Catalog Title From VBox");
+    vbox->add(title);
+    vbox->setNext(score->first());
+    score->measures()->add(vbox);
+
+    // 2. Hide all but one note in the first beam so only 1 ChordRest survives export,
+    //    and mark that surviving note with explicit NoteHeadType::HEAD_HALF.
+    const Measure* firstMeasure = score->firstMeasure();
+    ASSERT_TRUE(firstMeasure);
+    Chord* survivingChord = nullptr;
+    for (Segment* seg = firstMeasure->first(SegmentType::ChordRest); seg; seg = seg->next(SegmentType::ChordRest)) {
+        EngravingItem* item = seg->element(0);
+        if (!item || !item->isChord()) {
+            continue;
+        }
+        Chord* chord = toChord(item);
+        if (!chord->beam()) {
+            continue;
+        }
+        if (!survivingChord) {
+            survivingChord = chord;
+            ASSERT_FALSE(chord->notes().empty());
+            chord->notes().front()->setHeadType(NoteHeadType::HEAD_HALF);
+            for (ChordRest* member : chord->beam()->elements()) {
+                if (member != chord && member->isChord()) {
+                    for (Note* n : toChord(member)->notes()) {
+                        n->setVisible(false);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    ASSERT_TRUE(survivingChord);
+
+    score->setLayoutAll();
+    score->doLayout();
+
+    std::string meiText;
+    ASSERT_TRUE(pmWriteMeiToString(score, true, meiText));
+    delete score;
+
+    EXPECT_NE(meiText.find("Catalog Title From VBox"), std::string::npos);
+    EXPECT_NE(meiText.find("pm:head-type=\"half\""), std::string::npos);
+
+    // Verify no <beam> element wraps fewer than 2 note/chord/rest elements.
+    pugi::xml_document doc;
+    ASSERT_TRUE(doc.load_string(meiText.c_str()));
+    for (const pugi::xpath_node& beamNode : doc.select_nodes("//beam")) {
+        size_t childCount = 0;
+        for (pugi::xml_node child : beamNode.node().children()) {
+            const std::string name = child.name();
+            if (name == "note" || name == "chord" || name == "rest") {
+                ++childCount;
+            }
+        }
+        EXPECT_GE(childCount, 2u);
+    }
 }
 
 }

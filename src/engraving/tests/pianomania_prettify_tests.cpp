@@ -4872,3 +4872,72 @@ TEST_F(Engraving_PianomaniaPrettifyTests, prettifyButtonKeepsCrossStaffUnisonUnd
 
     delete score;
 }
+
+// Test value: Ensures left-hand chord fingerings stacked above the bass staff
+// keep top-note-on-top order (2 over 4, never 4 over 2) and sibling dynamics
+// in the same system separate cleanly instead of overprinting.
+TEST_F(Engraving_PianomaniaPrettifyTests, leftHandAboveChordFingeringsKeepPitchOrderAndSiblingDynamicsSeparate)
+{
+    PracticeExportFlags flags;
+    MasterScore* score = ScoreRW::readScore(u"pianomania_prettify_data/compact-grandstaff-hairpin-lane.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Chord* lhChord = nullptr;
+    for (Measure* m = m1; m && !lhChord; m = m->nextMeasure()) {
+        for (Segment* seg = m->first(SegmentType::ChordRest); seg; seg = seg->next(SegmentType::ChordRest)) {
+            if (EngravingItem* item = seg->element(4); item && item->isChord()) {
+                lhChord = toChord(item);
+                break;
+            }
+        }
+    }
+    ASSERT_TRUE(lhChord);
+    ASSERT_FALSE(lhChord->notes().empty());
+
+    // Build a two-note LH chord (Ab3 + C4) with down-stem so Prettify places
+    // its fingering column above the bass staff: 2 on C4 (top), 4 on Ab3 (bottom).
+    Note* lowNote = lhChord->notes().front();
+    lowNote->setPitch(56);
+    lowNote->setTpcFromPitch();
+    lowNote->setPianomaniaHand(Note::PianomaniaHand::Left);
+    Note* highNote = Factory::createNote(lhChord);
+    highNote->setPitch(60);
+    highNote->setTpcFromPitch();
+    highNote->setPianomaniaHand(Note::PianomaniaHand::Left);
+    lhChord->add(highNote);
+    lhChord->setStemDirection(DirectionV::DOWN);
+
+    Fingering* fLow = Factory::createFingering(lowNote);
+    fLow->setPlainText(u"4");
+    lowNote->add(fLow);
+    Fingering* fHigh = Factory::createFingering(highNote);
+    fHigh->setPlainText(u"2");
+    highNote->add(fHigh);
+
+    // Add two same-beat dynamics (sf and pp) on measure 1 to verify separation.
+    Segment* firstSeg = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(firstSeg);
+    Dynamic* dyn1 = Factory::createDynamic(firstSeg);
+    dyn1->setDynamicType(DynamicType::SF);
+    dyn1->setTrack(0);
+    firstSeg->add(dyn1);
+    Dynamic* dyn2 = Factory::createDynamic(firstSeg);
+    dyn2->setDynamicType(DynamicType::PP);
+    dyn2->setTrack(0);
+    firstSeg->add(dyn2);
+
+    mu::engraving::pm::applyPianomaniaAutoLayout(score);
+
+    const RectF highRect = fingeringSystemRect(fHigh);
+    const RectF lowRect = fingeringSystemRect(fLow);
+    // "2" (C4) must sit ABOVE "4" (Ab3) in system coordinates (smaller y = higher).
+    EXPECT_LT(highRect.center().y(), lowRect.center().y());
+
+    const RectF d1Rect = dyn1->ldata()->bbox().translated(dyn1->pagePos());
+    const RectF d2Rect = dyn2->ldata()->bbox().translated(dyn2->pagePos());
+    EXPECT_FALSE(d1Rect.intersects(d2Rect));
+
+    delete score;
+}
