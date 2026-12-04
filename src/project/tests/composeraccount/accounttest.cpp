@@ -126,6 +126,22 @@ private slots:
         QVERIFY(session.isEmpty());
         QVERIFY(!accountState()->signedIn());
     }
+    void refreshFormPreservesReservedCharacters() {
+        QCOMPARE(refreshBody("a+b%2F&c=d/"), QByteArray("grant_type=refresh_token&refresh_token=a%2Bb%252F%26c%3Dd%2F"));
+    }
+    void onlyRejectedRefreshCredentialsExpireTheSession() {
+        const QUrl endpoint("https://securetoken.googleapis.com/v1/token");
+        const QByteArray expired = R"({"error":{"message":"TOKEN_EXPIRED"}})";
+        QVERIFY_EXCEPTION_THROWN(checkAuthFailure(endpoint, 400, expired), RefreshRejected);
+        for (const auto& url : {endpoint, QUrl(service() + "/api/composer/license")}) {
+            try {
+                checkAuthFailure(url, 400, R"({"error":{"message":"API_KEY_INVALID"}})");
+                QFAIL("Expected an actionable request failure");
+            } catch (const RefreshRejected&) { QFAIL("A service error invalidated the session"); }
+            catch (const std::runtime_error&) {}
+        }
+        checkAuthFailure(endpoint, 503, expired);
+    }
     void savedAccountSurvivesStatusCheck() {
         session = {{"uid", "test-user"}, {"email", "test@example.invalid"},
                    {"refreshToken", "test-token"}, {"apiKey", "test-key"}};
