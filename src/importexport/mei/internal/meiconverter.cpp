@@ -2865,9 +2865,15 @@ std::pair<libmei::Note, libmei::Accid> Convert::pitchToMEI(const engraving::Note
     Convert::PitchStruct pitch;
     pitch.pitch = note->pitch();
     pitch.tpc2 = note->tpc2();
-    // A hidden accidental is not engraved: it leaves the alteration to
-    // @accid.ges below, so readers never draw it (Scarlatti K. 34 m8 grace G#).
-    if (accid && accid->visible()) {
+    // A hidden or layout-suppressed (e.g. redundant multi-voice unison)
+    // accidental is not engraved: leave the alteration to @accid.ges below,
+    // so readers never draw a duplicate glyph at the notehead origin.
+    const bool accidDrawn = accid && accid->visible()
+        && (!accid->ldata()
+            || (!accid->ldata()->isSkipDraw()
+                && !accid->ldata()->bbox().isEmpty()
+                && !accid->ldata()->syms.empty()));
+    if (accidDrawn) {
         pitch.accidType = accid->accidentalType();
         pitch.accidBracket = accid->bracket();
         // Not needed because relying on accidType

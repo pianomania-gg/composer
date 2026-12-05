@@ -389,9 +389,40 @@ const ChordRest *findExportedSpannerEndpointAnchor(Spanner *spanner,
         findExportedHairpinEndpoint(spanner, start);
     return endpoint ? endpoint->anchor : nullptr;
   }
-  // Pedals keep their documented unresolved-end export, which omits their
-  // geometry.
-  return findExportedSpannerEndpointAtTick(spanner, start);
+  if (const ChordRest *direct = findExportedSpannerEndpointAtTick(spanner, start)) {
+    return direct;
+  }
+  // A visible Pedal or Ottava whose start falls on a hidden/gap rest or a tick
+  // where only the other staff has an onset still needs an exported start
+  // anchor so the spanner is never silently dropped, provided it actually has
+  // at least one valid drawn segment on a page. Pedals keep their documented
+  // unresolved-end export when start == false.
+  if (start && spanner && (spanner->isPedal() || spanner->isOttava())) {
+    bool hasValidDrawnSegment = false;
+    for (const SpannerSegment *seg : spanner->spannerSegments()) {
+      if (!seg || !seg->system() || !seg->system()->page()) {
+        continue;
+      }
+      if (seg->ldata() && seg->ldata()->isSkipDraw()) {
+        continue;
+      }
+      const PointF p1 = seg->pagePos();
+      const PointF p2 = seg->pos2();
+      if (std::isfinite(p1.x()) && std::isfinite(p1.y())
+          && std::isfinite(p2.x()) && std::isfinite(p2.y())
+          && std::abs(p2.x()) <= 1e6 && std::abs(p2.y()) <= 1e6) {
+        hasValidDrawnSegment = true;
+        break;
+      }
+    }
+    if (!hasValidDrawnSegment) {
+      return nullptr;
+    }
+    const std::optional<ExportedHairpinEndpoint> fallback =
+        findExportedHairpinEndpoint(spanner, true);
+    return fallback ? fallback->anchor : nullptr;
+  }
+  return nullptr;
 }
 
 const ChordRest *findExportedSpannerEndpointAtTick(Spanner *spanner,
@@ -1077,6 +1108,18 @@ MeiExporter::segmentsOnScorePages(const Spanner *spanner) const {
              << " segment without an owning score page";
       continue;
     }
+    if (segment->ldata() && segment->ldata()->isSkipDraw()) {
+      continue;
+    }
+    const PointF p1 = segment->pagePos();
+    const PointF p2 = segment->pos2();
+    if (!std::isfinite(p1.x()) || !std::isfinite(p1.y())
+        || !std::isfinite(p2.x()) || !std::isfinite(p2.y())
+        || std::abs(p2.x()) > 1e6 || std::abs(p2.y()) > 1e6) {
+      LOGW() << "MEI export excludes a " << spanner->typeName()
+             << " segment with non-finite or unlaid-out geometry";
+      continue;
+    }
     placed.push_back(segment);
   }
   return placed;
@@ -1641,19 +1684,50 @@ bool MeiExporter::prepareSpannerEndpointAnchors() {
  */
 
 bool MeiExporter::writeHeader() {
+  auto isPlaceholderTitle = [](const String &value) {
+    const String trimmed = value.trimmed();
+    return trimmed.isEmpty() || trimmed.toLower() == u"untitled score";
+  };
+  String resolvedWorkTitle = m_score->metaTag(u"workTitle");
+  if (isPlaceholderTitle(resolvedWorkTitle)) {
+    for (MeasureBase *mb = m_score->first(); mb && !mb->isMeasure(); mb = mb->next()) {
+      if (!mb->isVBoxBase()) {
+        continue;
+      }
+      for (const EngravingItem *el : mb->el()) {
+        if (el && el->isText() && toText(el)->textStyleType() == TextStyleType::TITLE) {
+          const String candidate = toText(el)->plainText().trimmed();
+          if (!isPlaceholderTitle(candidate)) {
+            resolvedWorkTitle = candidate;
+            break;
+          }
+        }
+      }
+      if (!isPlaceholderTitle(resolvedWorkTitle)) {
+        break;
+      }
+    }
+  }
+
   String headStr = m_score->metaTag(u"meiHead");
   if (headStr.size() > 0) {
     pugi::xml_document docHead;
     docHead.load_string(headStr.toStdString().c_str());
-    m_mei.append_copy(docHead.first_child());
+    pugi::xml_node copiedHead = m_mei.append_copy(docHead.first_child());
+    if (!isPlaceholderTitle(resolvedWorkTitle)) {
+      pugi::xml_node title = copiedHead.child("fileDesc").child("titleStmt").child("title");
+      if (title && isPlaceholderTitle(String::fromUtf8(title.text().as_string()))) {
+        title.text().set(resolvedWorkTitle.toStdString().c_str());
+      }
+    }
   } else {
     // create header
     pugi::xml_node meiHead = m_mei.append_child("meiHead");
     pugi::xml_node fileDesc = meiHead.append_child("fileDesc");
     pugi::xml_node titleStmt = fileDesc.append_child("titleStmt");
     pugi::xml_node title = titleStmt.append_child("title");
-    if (!m_score->metaTag(u"workTitle").isEmpty()) {
-      title.text().set(m_score->metaTag(u"workTitle").toStdString().c_str());
+    if (!resolvedWorkTitle.isEmpty()) {
+      title.text().set(resolvedWorkTitle.toStdString().c_str());
       title.append_attribute("type") = "main";
     }
     if (!m_score->metaTag(u"subtitle").isEmpty()) {
@@ -3097,6 +3171,108 @@ bool MeiExporter::writeMeasure(const Measure *measure, int &measureN,
     }
   }
 
+  // Sweep any visible Dynamic or Breath in this measure that was not already
+  // collected (e.g. attached at a <location> without a same-track ChordRest,
+  // on an EndBarLine, or on a hidden rest/chord at measure end) and anchor it
+  // to the nearest exported ChordRest in this measure.
+  {
+    std::unordered_set<const EngravingItem *> emittedEvents;
+    emittedEvents.reserve(m_startingControlEventList.size());
+    for (const auto &entry : m_startingControlEventList) {
+      emittedEvents.insert(entry.first);
+    }
+
+    auto exportedAnchorXmlId = [this](const ChordRest *cr) -> std::string {
+      if (!cr || !shouldExportChordRest(cr)) {
+        return {};
+      }
+      if (cr->isChord()) {
+        const Chord *chord = toChord(cr);
+        const std::vector<const Note *> notes = visibleNotes(chord);
+        if (notes.size() == 1) {
+          return this->getXmlIdFor(notes.front(), 'n');
+        }
+        return this->getXmlIdFor(chord, 'c');
+      }
+      return this->getXmlIdFor(cr, 'r');
+    };
+
+    auto findMeasureAnchorId = [&](Fraction targetTick, staff_idx_t preferredStaff) -> std::string {
+      const std::vector<staff_idx_t> staves =
+          exportedPartStavesNearestFirst(m_score, preferredStaff);
+      const track_idx_t trackCount = m_score->ntracks();
+      const ChordRest *best = nullptr;
+      Fraction bestDelta;
+      bool hasBest = false;
+      int bestStaffRank = INT_MAX;
+
+      for (const Segment &seg : measure->segments()) {
+        if (!seg.isChordRestType()) {
+          continue;
+        }
+        const Fraction delta = seg.tick() <= targetTick ? (targetTick - seg.tick()) : (seg.tick() - targetTick);
+        const bool isBeforeOrAt = seg.tick() <= targetTick;
+        for (size_t rank = 0; rank < staves.size(); ++rank) {
+          const ChordRest *candidate = exportedChordRestInStaff(&seg, staves[rank], trackCount);
+          if (!candidate) {
+            continue;
+          }
+          if (!hasBest) {
+            best = candidate;
+            bestDelta = delta;
+            bestStaffRank = static_cast<int>(rank);
+            hasBest = true;
+            continue;
+          }
+          const bool bestIsBeforeOrAt = best->tick() <= targetTick;
+          if (isBeforeOrAt != bestIsBeforeOrAt) {
+            if (isBeforeOrAt) {
+              best = candidate;
+              bestDelta = delta;
+              bestStaffRank = static_cast<int>(rank);
+            }
+          } else if (delta < bestDelta || (delta == bestDelta && static_cast<int>(rank) < bestStaffRank)) {
+            best = candidate;
+            bestDelta = delta;
+            bestStaffRank = static_cast<int>(rank);
+          }
+        }
+      }
+      return best ? exportedAnchorXmlId(best) : std::string();
+    };
+
+    for (const Segment &seg : measure->segments()) {
+      for (const EngravingItem *ann : seg.annotations()) {
+        if (!ann || !ann->isDynamic() || !ann->visible()) {
+          continue;
+        }
+        if (emittedEvents.count(ann) > 0 || !shouldExportStaff(ann->staff())) {
+          continue;
+        }
+        const std::string anchorId = findMeasureAnchorId(seg.tick(), ann->staffIdx());
+        if (!anchorId.empty()) {
+          m_startingControlEventList.push_back(std::make_pair(ann, "#" + anchorId));
+          emittedEvents.insert(ann);
+        }
+      }
+      if (seg.isBreathType()) {
+        for (const EngravingItem *item : seg.elist()) {
+          if (!item || !item->isBreath() || !item->visible()) {
+            continue;
+          }
+          if (emittedEvents.count(item) > 0 || !shouldExportStaff(item->staff())) {
+            continue;
+          }
+          const std::string anchorId = findMeasureAnchorId(seg.tick(), item->staffIdx());
+          if (!anchorId.empty()) {
+            m_startingControlEventList.push_back(std::make_pair(item, "#" + anchorId));
+            emittedEvents.insert(item);
+          }
+        }
+      }
+    }
+  }
+
   for (auto controlEvent : m_startingControlEventList) {
     if (controlEvent.first->isArpeggio() || controlEvent.first->isChordBracket()) {
       success =
@@ -3440,7 +3616,9 @@ bool MeiExporter::writeBeamAndTuplet(const ChordRest *chordRest,
                                      bool &closingBeamInTuplet) {
   IF_ASSERT_FAILED(chordRest) { return false; }
 
-  const Beam *beam = (chordRest->beam()) ? toBeam(chordRest->beam()) : nullptr;
+  const Beam *beam = (chordRest->beam() && exportedBeamElementCount(toBeam(chordRest->beam())) >= 2)
+                         ? toBeam(chordRest->beam())
+                         : nullptr;
   const Tuplet *tuplet =
       (chordRest->tuplet()) ? toTuplet(chordRest->tuplet()) : nullptr;
   const Beam *beamInTuplet = nullptr;
@@ -3534,6 +3712,9 @@ bool MeiExporter::writeBeam(const Beam *beam, const ChordRest *chordRest,
   IF_ASSERT_FAILED(beam && chordRest) { return false; }
 
   const std::vector<ChordRest *> &elements = beam->elements();
+  if (exportedBeamElementCount(beam) < 2) {
+    return true;
+  }
   const auto firstExported =
       std::find_if(elements.cbegin(), elements.cend(), shouldExportChordRest);
   if (firstExported == elements.cend()) {
@@ -3541,6 +3722,9 @@ bool MeiExporter::writeBeam(const Beam *beam, const ChordRest *chordRest,
   }
   const auto lastExported =
       std::find_if(elements.crbegin(), elements.crend(), shouldExportChordRest);
+  if (*firstExported == *lastExported) {
+    return true;
+  }
 
   // Cross-measure beams are not supported in the export to MEI Basic
   if (beam->elements().front()->measure() !=
@@ -3815,6 +3999,7 @@ bool MeiExporter::writeChord(const Chord *chord, const Staff *staff) {
 
   std::vector<const Note *> notesToExport = visibleNotes(chord);
   if (notesToExport.empty()) {
+    this->collectPendingControlEvents(chord);
     return true;
   }
 
@@ -4162,6 +4347,25 @@ bool MeiExporter::writeNote(const Note *note, const Chord *chord,
   } else if (handValue ==
              static_cast<int>(mu::engraving::Note::PianomaniaHand::Right)) {
     m_currentNode.append_attribute("hand") = "right";
+  }
+  // Preserve explicit notehead type overrides (e.g. merged multi-voice half
+  // noteheads on an eighth-note stem).
+  switch (note->headType()) {
+  case NoteHeadType::HEAD_WHOLE:
+    m_currentNode.append_attribute("pm:head-type") = "whole";
+    break;
+  case NoteHeadType::HEAD_HALF:
+    m_currentNode.append_attribute("pm:head-type") = "half";
+    break;
+  case NoteHeadType::HEAD_QUARTER:
+    m_currentNode.append_attribute("pm:head-type") = "quarter";
+    break;
+  case NoteHeadType::HEAD_BREVIS:
+    m_currentNode.append_attribute("pm:head-type") = "breve";
+    break;
+  case NoteHeadType::HEAD_AUTO:
+  case NoteHeadType::HEAD_TYPES:
+    break;
   }
 
   if (!isChord) {
@@ -5576,7 +5780,8 @@ bool MeiExporter::writePedal(const Pedal *pedal, const std::string &startid) {
   // barline without an end ChordRest, so page-owned rendered segments require
   // only a resolved start anchor.
   const bool hasResolvedStartAnchor
-      = pedal->startElement() && startAnchorPage.has_value();
+      = (pedal->startElement() && startAnchorPage.has_value())
+        || (!startid.empty() && !ownedSegments.empty());
   if (hasResolvedStartAnchor && !ownedSegments.empty()) {
     const PointF start = ownedSegments.front().segment->pagePos();
     const PedalSegment *lastSegment = ownedSegments.back().segment;
@@ -7037,6 +7242,9 @@ void MeiExporter::collectPendingControlEvents(const ChordRest *chordRest) {
       m_pendingControlEventList.push_back(std::make_pair(trackIdx, element));
     }
   }
+  if (const Breath *breath = chordRest->hasBreathMark()) {
+    m_pendingControlEventList.push_back(std::make_pair(trackIdx, breath));
+  }
 }
 
 void MeiExporter::flushPendingControlEvents(const std::string &xmlId,
@@ -8205,6 +8413,25 @@ bool MeiExporter::writeGraceNote(const Note *note, const Chord *graceChord,
   } else if (handValue ==
              static_cast<int>(mu::engraving::Note::PianomaniaHand::Right)) {
     m_currentNode.append_attribute("hand") = "right";
+  }
+  // Preserve explicit notehead type overrides (e.g. merged multi-voice half
+  // noteheads on an eighth-note stem).
+  switch (note->headType()) {
+  case NoteHeadType::HEAD_WHOLE:
+    m_currentNode.append_attribute("pm:head-type") = "whole";
+    break;
+  case NoteHeadType::HEAD_HALF:
+    m_currentNode.append_attribute("pm:head-type") = "half";
+    break;
+  case NoteHeadType::HEAD_QUARTER:
+    m_currentNode.append_attribute("pm:head-type") = "quarter";
+    break;
+  case NoteHeadType::HEAD_BREVIS:
+    m_currentNode.append_attribute("pm:head-type") = "breve";
+    break;
+  case NoteHeadType::HEAD_AUTO:
+  case NoteHeadType::HEAD_TYPES:
+    break;
   }
 
   if (!isChord) {

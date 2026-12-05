@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "../dom/articulation.h"
+#include "../dom/box.h"
 #include "../dom/measurebase.h"
 #include "../dom/score.h"
+#include "../dom/text.h"
 #include "../editing/editsystemlocks.h"
 #include "../types/dimension.h"
 
@@ -199,6 +201,11 @@ void mu::engraving::pm::stripHeaderFramesAndFooters(Score* score)
         return;
     }
 
+    auto isPlaceholderTitle = [](const String& value) {
+        const String trimmed = value.trimmed();
+        return trimmed.isEmpty() || trimmed.toLower() == u"untitled score";
+    };
+
     std::vector<EngravingItem*> framesToRemove;
     bool seenMeasure = false;
     for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
@@ -208,6 +215,19 @@ void mu::engraving::pm::stripHeaderFramesAndFooters(Score* score)
         }
 
         if (!seenMeasure && (mb->isVBoxBase() || mb->isHBox())) {
+            // Preserve leading VBox title metadata before stripping the frame
+            // so MEI headers never fall back to "Untitled score".
+            if (mb->isVBoxBase() && isPlaceholderTitle(score->metaTag(u"workTitle"))) {
+                for (const EngravingItem* el : mb->el()) {
+                    if (el && el->isText() && toText(el)->textStyleType() == TextStyleType::TITLE) {
+                        const String titleText = toText(el)->plainText().trimmed();
+                        if (!isPlaceholderTitle(titleText)) {
+                            score->setMetaTag(u"workTitle", titleText);
+                            break;
+                        }
+                    }
+                }
+            }
             framesToRemove.push_back(mb);
             continue;
         }

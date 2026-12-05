@@ -142,10 +142,10 @@ add_test(
         --gtest_filter=${PIANOMANIA_ENGRAVING_TEST_FILTER}
 )
 
-# GTest exits 0 when a filter matches nothing. Pin the 54 Prettify and staff-size contracts,
+# GTest exits 0 when a filter matches nothing. Pin the 55 Prettify and staff-size contracts,
 # the two explicit/automatic ornament controls and the marked-8va playback check
 # so missing sources or fixtures cannot silently weaken this gate.
 # runutests.sh sets GTEST_COLOR=1, so allow colour escapes before the count.
 set_tests_properties(engraving_pianomania_tests PROPERTIES
-    PASS_REGULAR_EXPRESSION "\\[  PASSED  \\][^0-9]*57 tests"
+    PASS_REGULAR_EXPRESSION "\\[  PASSED  \\][^0-9]*58 tests"
 )
