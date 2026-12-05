@@ -54,6 +54,7 @@ int MScore::pedalEventsMinTicks;
 bool MScore::showPianomaniaHands;
 bool MScore::pianomaniaPrettifySlursFingerings = false;
 bool MScore::pianomaniaForceNormalizeSlursFingerings = false;
+bool MScore::pianomaniaKeepCrossBeamStemSides = false;
 int MScore::pianomaniaNormalizedManualSlurs = 0;
 int MScore::pianomaniaNormalizedManualFingerings = 0;
 int MScore::pianomaniaManualReviewFingerings = 0;

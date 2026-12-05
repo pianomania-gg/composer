@@ -22,6 +22,7 @@
 
 #include "../dom/articulation.h"
 #include "../dom/barline.h"
+#include "../dom/beam.h"
 #include "../dom/bracketItem.h"
 #include "../dom/chord.h"
 #include "../dom/dynamic.h"
@@ -1950,61 +1951,10 @@ bool repairSingletonSystems(MasterScore* score)
     return changed;
 }
 
-}
-
-void mu::engraving::pm::resetStructuralLayout(Score* score)
+// Casts off systems and plans pages on the current staff spacing, then lays
+// the score out in its final page mode.
+void planPianomaniaAutoLayout(MasterScore* score, const PmAutoLayoutOptions& options, LayoutMode originalMode)
 {
-    if (!score) {
-        return;
-    }
-
-    std::vector<EngravingItem*> itemsToRemove;
-    for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
-        if (mb->isMeasure()) {
-            Measure* measure = toMeasure(mb);
-            measure->undoResetProperty(Pid::USER_STRETCH);
-
-            for (const MStaff* staff : measure->mstaves()) {
-                if (Spacer* spacer = staff->vspacerDown()) {
-                    itemsToRemove.push_back(spacer);
-                }
-                if (Spacer* spacer = staff->vspacerUp()) {
-                    itemsToRemove.push_back(spacer);
-                }
-            }
-        }
-
-        for (EngravingItem* item : mb->el()) {
-            if (item && item->isLayoutBreak()) {
-                itemsToRemove.push_back(item);
-            }
-        }
-    }
-
-    for (EngravingItem* item : itemsToRemove) {
-        score->undoRemoveElement(item);
-    }
-
-    EditSystemLocks::undoRemoveAllLocks(score);
-}
-
-void mu::engraving::pm::applyPianomaniaAutoLayout(MasterScore* score, const PmAutoLayoutOptions& options)
-{
-    if (!score) {
-        return;
-    }
-
-    stripHeaderFramesAndFooters(score);
-    normalizePianomaniaTempoIndicators(score);
-    normalizePianomaniaExpressionText(score);
-    splitPianomaniaDynamicExpressionText(score);
-    convertPianomaniaHeaderClefChanges(score);
-    resetPianomaniaManualPlacement(score);
-    ensurePianomaniaGrandStaffBraces(score);
-    applyPianomaniaStyle(score);
-    resetStructuralLayout(score);
-
-    const LayoutMode originalMode = score->layoutMode();
     score->setLayoutMode(LayoutMode::LINE);
     score->doLayout();
     fitPianomaniaLineTextBeforeDynamics(score);
@@ -2088,4 +2038,124 @@ void mu::engraving::pm::applyPianomaniaAutoLayout(MasterScore* score, const PmAu
                    << " overfullSystems=" << overfullSystems;
         }
     }
+}
+
+void releaseContradictedCrossBeamDrag(Chord* chord, size_t& released)
+{
+    Beam* beam = chord->beam();
+    // The drag rule records the contradiction while it lays the beam out, when
+    // the beam and its chords stand where that layout put them.
+    if (!beam || beam->elements().empty() || beam->elements().front() != chord || !beam->cross() || !beam->userModified()
+        || !beam->ldata()->dragContradictsStems) {
+        return;
+    }
+
+    // As Beam::reset does: keep the dragged position on the undo stack,
+    // because automatic placement overwrites the beam's fragments.
+    beam->undoChangeProperty(Pid::BEAM_POS, PropertyValue::fromValue(beam->beamPos()));
+    beam->undoChangeProperty(Pid::USER_MODIFIED, false);
+    beam->mutldata()->dragContradictsStems = false;
+    ++released;
+}
+}
+
+void mu::engraving::pm::resetStructuralLayout(Score* score)
+{
+    if (!score) {
+        return;
+    }
+
+    std::vector<EngravingItem*> itemsToRemove;
+    for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
+        if (mb->isMeasure()) {
+            Measure* measure = toMeasure(mb);
+            measure->undoResetProperty(Pid::USER_STRETCH);
+
+            for (const MStaff* staff : measure->mstaves()) {
+                if (Spacer* spacer = staff->vspacerDown()) {
+                    itemsToRemove.push_back(spacer);
+                }
+                if (Spacer* spacer = staff->vspacerUp()) {
+                    itemsToRemove.push_back(spacer);
+                }
+            }
+        }
+
+        for (EngravingItem* item : mb->el()) {
+            if (item && item->isLayoutBreak()) {
+                itemsToRemove.push_back(item);
+            }
+        }
+    }
+
+    for (EngravingItem* item : itemsToRemove) {
+        score->undoRemoveElement(item);
+    }
+
+    EditSystemLocks::undoRemoveAllLocks(score);
+}
+
+size_t mu::engraving::pm::releaseContradictedCrossBeamDrags(Score* score)
+{
+    size_t released = 0;
+    if (!score) {
+        return released;
+    }
+
+    for (Measure* measure = score->firstMeasure(); measure; measure = measure->nextMeasure()) {
+        for (Segment* segment = measure->first(SegmentType::ChordRest); segment; segment = segment->next(SegmentType::ChordRest)) {
+            for (EngravingItem* item : segment->elist()) {
+                if (!item || !item->isChord()) {
+                    continue;
+                }
+                Chord* chord = toChord(item);
+                for (Chord* grace : chord->graceNotes()) {
+                    releaseContradictedCrossBeamDrag(grace, released);
+                }
+                releaseContradictedCrossBeamDrag(chord, released);
+            }
+        }
+    }
+
+    return released;
+}
+
+mu::engraving::pm::PmKeepCrossBeamStemSides::PmKeepCrossBeamStemSides()
+    : m_previous(MScore::pianomaniaKeepCrossBeamStemSides)
+{
+    MScore::pianomaniaKeepCrossBeamStemSides = true;
+}
+
+mu::engraving::pm::PmKeepCrossBeamStemSides::~PmKeepCrossBeamStemSides()
+{
+    MScore::pianomaniaKeepCrossBeamStemSides = m_previous;
+}
+
+void mu::engraving::pm::applyPianomaniaAutoLayout(MasterScore* score, const PmAutoLayoutOptions& options)
+{
+    if (!score) {
+        return;
+    }
+
+    const PmKeepCrossBeamStemSides keepCrossBeamStemSides;
+
+    stripHeaderFramesAndFooters(score);
+    normalizePianomaniaTempoIndicators(score);
+    normalizePianomaniaExpressionText(score);
+    splitPianomaniaDynamicExpressionText(score);
+    convertPianomaniaHeaderClefChanges(score);
+    resetPianomaniaManualPlacement(score);
+    ensurePianomaniaGrandStaffBraces(score);
+    applyPianomaniaStyle(score);
+
+    const LayoutMode originalMode = score->layoutMode();
+
+    // Plan the systems and pages. When the planned staff spacing contradicts a
+    // dragged cross-staff beam, its drag is dropped and the plan is made again,
+    // because the automatically placed beam changes the staff spacing. Each
+    // round drops at least one drag, so the rounds end.
+    do {
+        resetStructuralLayout(score);
+        planPianomaniaAutoLayout(score, options, originalMode);
+    } while (releaseContradictedCrossBeamDrags(score) > 0);
 }

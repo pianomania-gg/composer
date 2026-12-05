@@ -13,6 +13,8 @@
 
 #include "log.h"
 
+#include "pmlayout.h"
+
 #include "../dom/engravingitem.h"
 #include "../dom/expression.h"
 #include "../dom/fingering.h"
@@ -1020,21 +1022,10 @@ void applyPianomaniaPrettifyTargets(Score* score, const PianomaniaPrettifyTarget
     }
 }
 
-} // namespace
-
-PmPrettifyResult mu::engraving::pm::applyPianomaniaPrettify(Score* score, const PmPrettifyOptions& options)
+// Neutralizes the Prettify-owned properties, measures the prettified layout
+// and persists its placements.
+void runPianomaniaPrettifyPass(Score* score, const PmPrettifyOptions& options, PmPrettifyResult& result)
 {
-    PmPrettifyResult result;
-    if (!score) {
-        return result;
-    }
-
-    score->setLayoutAll();
-    score->doLayout();
-
-    const PianomaniaStructuralAssignment structureBefore = pianomaniaStructuralAssignment(score);
-    const PianomaniaPrettifySnapshot snapshotBefore = collectPianomaniaPrettifySnapshot(score);
-
     neutralizePianomaniaPrettifyProperties(score, options, result);
     score->setLayoutAll();
     score->doLayout();
@@ -1132,17 +1123,54 @@ PmPrettifyResult mu::engraving::pm::applyPianomaniaPrettify(Score* score, const 
         score->setLayoutAll();
         score->doLayout();
     }
+}
+
+} // namespace
+
+PmPrettifyResult mu::engraving::pm::applyPianomaniaPrettify(Score* score, const PmPrettifyOptions& options)
+{
+    PmPrettifyResult result;
+    if (!score) {
+        return result;
+    }
+
+    // Prettify neutralizes hand-set slur and fingering offsets, and the staves
+    // move with them. Stems under a dragged cross-staff beam keep their sides;
+    // when the moved staves contradict a drag, the drag is dropped and the pass
+    // runs again with that beam placed automatically. Each repeat drops at
+    // least one drag, so the repeats end.
+    const PmKeepCrossBeamStemSides keepCrossBeamStemSides;
+
+    score->setLayoutAll();
+    score->doLayout();
+
+    const PianomaniaStructuralAssignment structureBefore = pianomaniaStructuralAssignment(score);
+    const PianomaniaPrettifySnapshot snapshotBefore = collectPianomaniaPrettifySnapshot(score);
+
+    runPianomaniaPrettifyPass(score, options, result);
+    const int normalizedManualSlurs = result.normalizedManualSlurs;
+    const int normalizedManualFingerings = result.normalizedManualFingerings;
+    while (const size_t released = releaseContradictedCrossBeamDrags(score)) {
+        result.releasedCrossBeamDrags += static_cast<int>(released);
+        score->setLayoutAll();
+        score->doLayout();
+        runPianomaniaPrettifyPass(score, options, result);
+    }
+    // A repeated pass sees the first pass's placements, not the author's.
+    result.normalizedManualSlurs = normalizedManualSlurs;
+    result.normalizedManualFingerings = normalizedManualFingerings;
 
     const PianomaniaStructuralAssignment structureAfter = pianomaniaStructuralAssignment(score);
     result.structuralAssignmentChanged = !structuralAssignmentsEquivalent(structureBefore, structureAfter);
     warnIfPianomaniaPrettifyChangedStructure(structureBefore, structureAfter);
 
     const PianomaniaPrettifySnapshot snapshotAfter = collectPianomaniaPrettifySnapshot(score);
-    result.changed = !snapshotsEquivalent(snapshotBefore, snapshotAfter);
+    result.changed = !snapshotsEquivalent(snapshotBefore, snapshotAfter) || result.releasedCrossBeamDrags > 0;
     if (!result.changed || result.structuralAssignmentChanged) {
         result.normalizedManualSlurs = 0;
         result.normalizedManualFingerings = 0;
         result.manualReviewFingerings = 0;
+        result.releasedCrossBeamDrags = 0;
     }
 
     MScore::pianomaniaNormalizedManualSlurs = result.normalizedManualSlurs;

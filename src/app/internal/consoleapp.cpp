@@ -473,6 +473,10 @@ int ConsoleApp::processConverter(const CmdOptions::ConverterTask& task)
 
     mu::engraving::MScore::pianomaniaPrettifySlursFingerings = forceNormalizeSlursFingerings;
     mu::engraving::MScore::pianomaniaForceNormalizeSlursFingerings = forceNormalizeSlursFingerings;
+    // The score is laid out with these settings from its first layout, before
+    // Auto Layout or Prettify runs. A dragged cross-staff beam must not flip a
+    // stem in those layouts either, or the flip is stored on the beam and kept.
+    mu::engraving::MScore::pianomaniaKeepCrossBeamStemSides = pianomaniaAutoLayout || pianomaniaPrettify;
     mu::engraving::MScore::resetPianomaniaSlurFingeringDiagnostics();
 
     switch (task.type) {
@@ -541,6 +545,7 @@ int ConsoleApp::processConverter(const CmdOptions::ConverterTask& task)
     }
     mu::engraving::MScore::pianomaniaPrettifySlursFingerings = false;
     mu::engraving::MScore::pianomaniaForceNormalizeSlursFingerings = false;
+    mu::engraving::MScore::pianomaniaKeepCrossBeamStemSides = false;
 
     return ret.code();
 }

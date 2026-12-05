@@ -208,6 +208,9 @@ public:
     static bool showPianomaniaHands;
     static bool pianomaniaPrettifySlursFingerings;
     static bool pianomaniaForceNormalizeSlursFingerings;
+    // Set while Pianomania's layout passes own the layout: a dragged cross-staff
+    // beam no longer flips stems (see pm::releaseContradictedCrossBeamDrags).
+    static bool pianomaniaKeepCrossBeamStemSides;
     static int pianomaniaNormalizedManualSlurs;
     static int pianomaniaNormalizedManualFingerings;
     static int pianomaniaManualReviewFingerings;

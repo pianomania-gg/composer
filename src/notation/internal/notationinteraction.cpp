@@ -6670,7 +6670,9 @@ void NotationInteraction::applyPianomaniaPrettify()
            << ", manual fingerings normalized="
            << result.normalizedManualFingerings
            << ", fingering manual-review diagnostics="
-           << result.manualReviewFingerings;
+           << result.manualReviewFingerings
+           << ", cross-staff beam drags released="
+           << result.releasedCrossBeamDrags;
 
     if (result.structuralAssignmentChanged) {
         LOGW() << "Pianomania prettify rolled back because it changed the structural layout";

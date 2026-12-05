@@ -22,6 +22,9 @@ struct PmPrettifyResult
     int normalizedManualSlurs = 0;
     int normalizedManualFingerings = 0;
     int manualReviewFingerings = 0;
+    // Dragged cross-staff beams whose drag the moved staves would have turned
+    // into a stem flip; their beams are now placed automatically.
+    int releasedCrossBeamDrags = 0;
 };
 
 PmPrettifyResult applyPianomaniaPrettify(Score* score, const PmPrettifyOptions& options = {});
