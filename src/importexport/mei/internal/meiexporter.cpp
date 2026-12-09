@@ -304,9 +304,10 @@ const ChordRest *findExportedSpannerEndpointAtTick(Spanner *spanner,
                                                    bool start);
 
 /**
- * Where a hairpin or pedal starts or ends in the exported MEI. Each runs
- * between two exact times, Spanner::tick and Spanner::tick2. Game Mode places a
- * hairpin between the times of its @startid and @endid elements, and Practice
+ * Where a hairpin, pedal or gradual tempo change starts or ends in the
+ * exported MEI. Each runs between two exact times, Spanner::tick and
+ * Spanner::tick2. Game Mode places a hairpin, and the dashes of a rit. or
+ * accel., between the times of its @startid and @endid elements, and Practice
  * draws a pedal change where one pedal's @endid names the next one's @startid.
  *
  * When an exported ChordRest of the spanner's part starts exactly at the
@@ -384,46 +385,81 @@ findExportedSpannerEndpoint(Spanner *spanner, bool start) {
   return std::nullopt;
 }
 
+/**
+ * Where an ottava starts or ends in the exported MEI. Game Mode draws the line
+ * on its start anchor's staff, from that anchor to the end anchor's notehead.
+ *
+ * The ottava's own ChordRest at its start is the anchor when it is exported and
+ * drawn in the ottava's staff; at its end, when it is exported. Otherwise (a
+ * hidden rest under notes that another staff of the part crosses into this
+ * one) the anchor is the earliest, or the latest, exported ChordRest of the
+ * part drawn in this staff under the line, its own voice first at the same
+ * time.
+ */
+const ChordRest *findExportedOttavaAnchor(Spanner *ottava, bool start) {
+  const ChordRest *direct = findExportedSpannerEndpointAtTick(ottava, start);
+  if (direct && (!start || direct->vStaffIdx() == ottava->staffIdx())) {
+    return direct;
+  }
+  const Score *score = ottava->score();
+  const Staff *ownStaff = ottava->staff();
+  const Part *part = ownStaff ? ownStaff->part() : nullptr;
+  const Measure *measure = score ? score->tick2measure(ottava->tick()) : nullptr;
+  if (!part || !measure) {
+    return nullptr;
+  }
+  const staff_idx_t staffIdx = ottava->staffIdx();
+  const track_idx_t trackCount = score->ntracks();
+  std::vector<track_idx_t> tracks;
+  if (ottava->track() < trackCount) {
+    tracks.push_back(ottava->track());
+  }
+  for (staff_idx_t partStaff : exportedPartStavesNearestFirst(score, staffIdx)) {
+    const track_idx_t firstTrack = staff2track(partStaff);
+    const track_idx_t endTrack = std::min(firstTrack + VOICES, trackCount);
+    for (track_idx_t track = firstTrack; track < endTrack; ++track) {
+      if (track != ottava->track()) {
+        tracks.push_back(track);
+      }
+    }
+  }
+  const ChordRest *found = nullptr;
+  for (const Segment *segment = measure->first(SegmentType::ChordRest);
+       segment && segment->tick() < ottava->tick2();
+       segment = segment->next1(SegmentType::ChordRest)) {
+    if (segment->tick() < ottava->tick()) {
+      continue;
+    }
+    for (track_idx_t track : tracks) {
+      const EngravingItem *item = segment->element(track);
+      if (!item || !item->isChordRest()) {
+        continue;
+      }
+      const ChordRest *candidate = toChordRest(item);
+      if (candidate->vStaffIdx() == staffIdx && shouldExportChordRest(candidate)) {
+        if (start) {
+          return candidate;
+        }
+        found = candidate;
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 const ChordRest *findExportedSpannerEndpointAnchor(Spanner *spanner,
                                                     bool start) {
-  if (spanner && (spanner->isHairpin() || spanner->isPedal())) {
+  if (spanner && (spanner->isHairpin() || spanner->isPedal() ||
+                  spanner->isGradualTempoChange())) {
     const std::optional<ExportedSpannerEndpoint> endpoint =
         findExportedSpannerEndpoint(spanner, start);
     return endpoint ? endpoint->anchor : nullptr;
   }
-  if (const ChordRest *direct = findExportedSpannerEndpointAtTick(spanner, start)) {
-    return direct;
+  if (spanner && spanner->isOttava()) {
+    return findExportedOttavaAnchor(spanner, start);
   }
-  // A visible Ottava whose start falls on a hidden/gap rest or a tick where
-  // only the other staff has an onset still needs an exported start anchor so
-  // the spanner is never silently dropped, provided it actually has at least
-  // one valid drawn segment on a page.
-  if (start && spanner && spanner->isOttava()) {
-    bool hasValidDrawnSegment = false;
-    for (const SpannerSegment *seg : spanner->spannerSegments()) {
-      if (!seg || !seg->system() || !seg->system()->page()) {
-        continue;
-      }
-      if (seg->ldata() && seg->ldata()->isSkipDraw()) {
-        continue;
-      }
-      const PointF p1 = seg->pagePos();
-      const PointF p2 = seg->pos2();
-      if (std::isfinite(p1.x()) && std::isfinite(p1.y())
-          && std::isfinite(p2.x()) && std::isfinite(p2.y())
-          && std::abs(p2.x()) <= 1e6 && std::abs(p2.y()) <= 1e6) {
-        hasValidDrawnSegment = true;
-        break;
-      }
-    }
-    if (!hasValidDrawnSegment) {
-      return nullptr;
-    }
-    const std::optional<ExportedSpannerEndpoint> fallback =
-        findExportedSpannerEndpoint(spanner, true);
-    return fallback ? fallback->anchor : nullptr;
-  }
-  return nullptr;
+  return findExportedSpannerEndpointAtTick(spanner, start);
 }
 
 const ChordRest *findExportedSpannerEndpointAtTick(Spanner *spanner,
@@ -1620,6 +1656,7 @@ bool MeiExporter::validateDanceShowSpans() {
 bool MeiExporter::prepareSpannerEndpointAnchors() {
   m_spannerStartAnchors.clear();
   m_spannerEndAnchors.clear();
+  m_spannerExportedAnchors.clear();
   m_spannerStartOffsets.clear();
   m_spannerEndOffsets.clear();
 
@@ -1631,21 +1668,23 @@ bool MeiExporter::prepareSpannerEndpointAnchors() {
           spanner->isGradualTempoChange())) {
       continue;
     }
-    // A hidden gradual tempo change only shapes playback, which the MIDI
-    // tempo map already carries. The written score has no marking to show.
-    if (spanner->isGradualTempoChange() && !spanner->visible()) {
+    // A hidden mark only shapes playback, which the MIDI already carries. The
+    // written score has no marking to show.
+    if (!spanner->visible()) {
       continue;
     }
 
-    if (spanner->isHairpin() || spanner->isPedal()) {
+    if (spanner->isHairpin() || spanner->isPedal() ||
+        spanner->isGradualTempoChange()) {
       if (!shouldExportStaff(spanner->staff())) {
         continue;
       }
       // Practice and Game Mode draw every hairpin between its two anchors,
-      // and Practice draws a pedal only from its start anchor and joins a
-      // pedal change by the anchor the release and the press share. A
-      // hairpin or pedal that cannot name both ends is an export failure,
-      // never a silently dropped mark.
+      // Game Mode draws a rit. or accel. line's dashes to its end anchor, and
+      // Practice draws a pedal only from its start anchor and joins a pedal
+      // change by the anchor the release and the press share. A mark that
+      // cannot name both ends is an export failure, never a silently dropped
+      // or open mark.
       const std::optional<ExportedSpannerEndpoint> start =
           findExportedSpannerEndpoint(spanner, true);
       const std::optional<ExportedSpannerEndpoint> end =
@@ -1660,6 +1699,7 @@ bool MeiExporter::prepareSpannerEndpointAnchors() {
       }
       m_spannerStartAnchors.emplace(start->anchor, spanner);
       m_spannerEndAnchors.emplace(end->anchor, spanner);
+      m_spannerExportedAnchors.emplace(spanner, std::make_pair(start->anchor, end->anchor));
       if (start->offset.isNotZero()) {
         m_spannerStartOffsets.emplace(spanner, *start);
       }
@@ -1669,13 +1709,38 @@ bool MeiExporter::prepareSpannerEndpointAnchors() {
       continue;
     }
 
-    if (const ChordRest *anchor =
-            findExportedSpannerEndpointAnchor(spanner, true)) {
-      m_spannerStartAnchors.emplace(anchor, spanner);
+    if (spanner->isOttava()) {
+      // An ottava drawn on no page has nothing to show. Every drawn ottava
+      // names the first and last notes it covers in its staff; one that cannot
+      // is an export failure, never a silently dropped mark.
+      if (!shouldExportStaff(spanner->staff()) ||
+          segmentsOnScorePages(spanner).empty()) {
+        continue;
+      }
+      const ChordRest *start = findExportedOttavaAnchor(spanner, true);
+      const ChordRest *end = findExportedOttavaAnchor(spanner, false);
+      if (!start || !end) {
+        LOGE() << "MEI export found no exported ChordRest drawn in staff "
+               << spanner->staffIdx() + 1 << " under the ottava at ticks "
+               << spanner->tick().ticks() << "-" << spanner->tick2().ticks();
+        return false;
+      }
+      m_spannerStartAnchors.emplace(start, spanner);
+      m_spannerEndAnchors.emplace(end, spanner);
+      m_spannerExportedAnchors.emplace(spanner, std::make_pair(start, end));
+      continue;
     }
-    if (const ChordRest *anchor =
-            findExportedSpannerEndpointAnchor(spanner, false)) {
-      m_spannerEndAnchors.emplace(anchor, spanner);
+
+    const ChordRest *startAnchor = findExportedSpannerEndpointAnchor(spanner, true);
+    const ChordRest *endAnchor = findExportedSpannerEndpointAnchor(spanner, false);
+    if (startAnchor) {
+      m_spannerStartAnchors.emplace(startAnchor, spanner);
+    }
+    if (endAnchor) {
+      m_spannerEndAnchors.emplace(endAnchor, spanner);
+    }
+    if (startAnchor && endAnchor) {
+      m_spannerExportedAnchors.emplace(spanner, std::make_pair(startAnchor, endAnchor));
     }
   }
   return true;
@@ -5133,9 +5198,7 @@ bool MeiExporter::writeDir(const TextLineBase *dir,
     dirNode.append_attribute("pm:segments") = dirSegments.c_str();
   }
 
-  if (hairpin) {
-    this->writeSpannerEndpointOffsets(dirNode, hairpin);
-  }
+  this->writeSpannerEndpointOffsets(dirNode, dir);
 
   this->writeLines(dirNode, meiLines);
 
@@ -7442,8 +7505,18 @@ void MeiExporter::addNodeToOpenControlEvents(pugi::xml_node node,
     m_openControlEventMap[spanner] = node;
     return;
   }
-  if (spanner->startElement() &&
-      (spanner->startElement() == spanner->endElement())) {
+  bool startsAndEndsOnOneElement =
+      spanner->startElement() &&
+      spanner->startElement() == spanner->endElement();
+  // A spanner whose anchors this export chose ends on its start element only
+  // when both anchors are that element. Its own start and end can be one hidden
+  // rest that is not exported while its anchors are the notes drawn under it.
+  if (const auto anchors = m_spannerExportedAnchors.find(spanner);
+      anchors != m_spannerExportedAnchors.end() &&
+      anchors->second.first != anchors->second.second) {
+    startsAndEndsOnOneElement = false;
+  }
+  if (startsAndEndsOnOneElement) {
     // Add a @endid
     libmei::InstStartEndId startEndId;
     startEndId.SetEndid(startid);

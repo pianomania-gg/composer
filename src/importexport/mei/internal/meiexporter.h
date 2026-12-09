@@ -413,6 +413,10 @@ private:
       m_spannerStartAnchors;
   std::multimap<const engraving::ChordRest *, engraving::Spanner *>
       m_spannerEndAnchors;
+  /** The start and end anchors prepareSpannerEndpointAnchors chose for each spanner. */
+  std::map<const engraving::Spanner *,
+           std::pair<const engraving::ChordRest *, const engraving::ChordRest *>>
+      m_spannerExportedAnchors;
   /** Hairpin and pedal endpoints that fall after their anchor's onset. */
   std::map<const engraving::Spanner *, ExportedSpannerEndpoint>
       m_spannerStartOffsets;

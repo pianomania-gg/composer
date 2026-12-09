@@ -58,6 +58,9 @@ string(CONCAT PIANOMANIA_MEI_TEST_FILTER
     "Mei_Tests.mei_export_laissez_vibrer_keeps_pm_geometry:"
     "Mei_Tests.mei_export_final_barline_pedal_binds_its_last_onset_and_keeps_rendered_geometry:"
     "Mei_Tests.mei_export_pedals_anchor_their_exact_times_inside_held_notes:"
+    "Mei_Tests.mei_export_gradual_tempo_change_ending_inside_held_notes_names_its_end:"
+    "Mei_Tests.mei_export_ottava_over_a_hidden_rest_names_the_notes_crossing_into_its_staff:"
+    "Mei_Tests.mei_export_leaves_out_hidden_pedals_hairpins_and_slurs:"
     "Mei_Tests.mei_export_connected_pedal_includes_owned_rendered_segments:"
     "Mei_Tests.mei_export_pianomania_rubato_zone:"
     "Mei_Tests.mei_rubato_overlay_preserves_layout_and_export_when_hidden:"
@@ -112,5 +115,5 @@ add_test(
 # runutests.sh sets GTEST_COLOR=1, so a colour escape sits between the tag and the
 # count. Skip whatever separates them instead of assuming a single space.
 set_tests_properties(iex_mei_pianomania_tests PROPERTIES
-    PASS_REGULAR_EXPRESSION "\\[  PASSED  \\][^0-9]*54 tests"
+    PASS_REGULAR_EXPRESSION "\\[  PASSED  \\][^0-9]*57 tests"
 )

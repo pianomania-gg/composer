@@ -461,6 +461,18 @@ PointF Ottava::linePos(Grip grip, System** system) const
     // End 1sp after the right edge of the end chord, but don't overlap followig segments
     Shape staffShape = seg->staffShape(endCr->vStaffIdx());
     staffShape.remove_if([](ShapeElement& el) { return el.height() == 0; });
+    if (staffShape.empty()) {
+        // Pianomania: the end chord or rest draws nothing in its staff, such as a hidden rest under
+        // notes that another staff crosses into this one. The line ends where its time ends: at the
+        // segment that starts then in the same bar, or at the bar's end.
+        const Measure* measure = seg->measure();
+        const Segment* endSegment = endCr->endTick() < measure->endTick()
+                                    ? measure->findSegmentR(SegmentType::ChordRest, endCr->endTick() - measure->tick())
+                                    : nullptr;
+        double endX = endSegment ? endSegment->x() + measure->x() : measure->x() + measure->width();
+        endX -= 0.5 * absoluteFromSpatium(lineWidth());
+        return PointF(endX, 0.0);
+    }
     double x = staffShape.right() + seg->x() + seg->measure()->x() + spatium();
     Segment* followingCRseg = score()->tick2segment(endCr->endTick(), true, SegmentType::ChordRest);
     if (followingCRseg && followingCRseg->system() == seg->system()) {
