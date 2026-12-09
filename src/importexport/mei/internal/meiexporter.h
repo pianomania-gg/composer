@@ -75,10 +75,10 @@ class VBox;
 namespace mu::iex::mei {
 class UIDRegister;
 
-/** A hairpin endpoint in the exported MEI: the ChordRest its @startid or
- * @endid names, and the time from that ChordRest's onset to the endpoint.
- * A nonzero offset is written as @startto or @endto. */
-struct ExportedHairpinEndpoint {
+/** A hairpin or pedal endpoint in the exported MEI: the ChordRest its
+ * @startid or @endid names, and the time from that ChordRest's onset to the
+ * endpoint. A nonzero offset is written as @startto or @endto. */
+struct ExportedSpannerEndpoint {
   const engraving::ChordRest *anchor = nullptr;
   engraving::Fraction offset;
 };
@@ -239,8 +239,8 @@ private:
                   const std::string &startid);
   bool writeHairpin(const engraving::Hairpin *hairpin,
                     const std::string &startid);
-  void writeHairpinEndpointOffsets(pugi::xml_node node,
-                                   const engraving::Hairpin *hairpin) const;
+  void writeSpannerEndpointOffsets(pugi::xml_node node,
+                                   const engraving::Spanner *spanner) const;
   bool writeHarm(const engraving::Harmony *harmony, const std::string &startid);
   bool writeHarpPedal(const engraving::HarpPedalDiagram *harpPedalDiagram,
                       const std::string &startid);
@@ -413,11 +413,11 @@ private:
       m_spannerStartAnchors;
   std::multimap<const engraving::ChordRest *, engraving::Spanner *>
       m_spannerEndAnchors;
-  /** Hairpin endpoints that fall after their anchor's onset. */
-  std::map<const engraving::Spanner *, ExportedHairpinEndpoint>
-      m_hairpinStartOffsets;
-  std::map<const engraving::Spanner *, ExportedHairpinEndpoint>
-      m_hairpinEndOffsets;
+  /** Hairpin and pedal endpoints that fall after their anchor's onset. */
+  std::map<const engraving::Spanner *, ExportedSpannerEndpoint>
+      m_spannerStartOffsets;
+  std::map<const engraving::Spanner *, ExportedSpannerEndpoint>
+      m_spannerEndOffsets;
   /** A map of items with the @plist value they will need to have added */
   std::map<const engraving::EngravingItem *, std::string> m_plistMap;
   /** A map of chord that are a plist of the arpeggio */

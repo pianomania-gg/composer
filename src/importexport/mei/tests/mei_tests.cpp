@@ -1576,7 +1576,7 @@ void collectExportedAnchorPositions(const pugi::xml_node& node, const std::strin
     }
 }
 
-struct MeiHairpinEndpoint {
+struct MeiSpannerEndpoint {
     std::string measure;
     std::string staff;
     double beat = 0.0;
@@ -1584,12 +1584,12 @@ struct MeiHairpinEndpoint {
     bool hasOffset = false;
 };
 
-/// Where an exported hairpin endpoint lands: its anchor's bar, staff and beat, and its @startto/@endto.
-std::optional<MeiHairpinEndpoint> exportedHairpinEndpoint(const pugi::xml_node& hairpin,
+/// Where an exported hairpin or pedal endpoint lands: its anchor's bar, staff and beat, and its @startto/@endto.
+std::optional<MeiSpannerEndpoint> exportedSpannerEndpoint(const pugi::xml_node& spanner,
                                                           const std::map<std::string, MeiExportedAnchorPosition>& positions,
                                                           bool start)
 {
-    const std::string reference = hairpin.attribute(start ? "startid" : "endid").value();
+    const std::string reference = spanner.attribute(start ? "startid" : "endid").value();
     if (reference.size() < 2 || reference.front() != '#') {
         return std::nullopt;
     }
@@ -1597,8 +1597,8 @@ std::optional<MeiHairpinEndpoint> exportedHairpinEndpoint(const pugi::xml_node& 
     if (found == positions.end()) {
         return std::nullopt;
     }
-    const pugi::xml_attribute offset = hairpin.attribute(start ? "startto" : "endto");
-    return MeiHairpinEndpoint { found->second.measure, found->second.staff, found->second.beat,
+    const pugi::xml_attribute offset = spanner.attribute(start ? "startto" : "endto");
+    return MeiSpannerEndpoint { found->second.measure, found->second.staff, found->second.beat,
                                 offset ? offset.as_double() : 0.0, static_cast<bool>(offset) };
 }
 
@@ -1685,8 +1685,8 @@ TEST_F(Mei_Tests, mei_export_hairpins_ending_without_onset_bind_end_element) {
     // rest of the time as @endto: half the sustained note, and all of the final note.
     std::vector<double> endOffsets;
     for (const pugi::xml_node& hairpin : hairpins) {
-        const std::optional<MeiHairpinEndpoint> start = exportedHairpinEndpoint(hairpin, positions, true);
-        const std::optional<MeiHairpinEndpoint> end = exportedHairpinEndpoint(hairpin, positions, false);
+        const std::optional<MeiSpannerEndpoint> start = exportedSpannerEndpoint(hairpin, positions, true);
+        const std::optional<MeiSpannerEndpoint> end = exportedSpannerEndpoint(hairpin, positions, false);
         ASSERT_TRUE(start.has_value());
         ASSERT_TRUE(end.has_value());
         EXPECT_FALSE(start->hasOffset);
@@ -1712,7 +1712,7 @@ TEST_F(Mei_Tests, mei_export_hairpins_anchor_their_exact_times_across_the_grand_
 
     // 2/4 grand staff. Bar 2's upper staff plays eighths at beats 1 and 1.5 and a quarter at beat 2;
     // its lower staff holds a half note under sixteenths.
-    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-unresolved-end-01.mscx", false);
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-final-barline-01.mscx", false);
     ASSERT_TRUE(score);
     std::vector<Spanner*> authored;
     for (const auto& entry : score->spannerMap().map()) {
@@ -1760,7 +1760,7 @@ TEST_F(Mei_Tests, mei_export_hairpins_anchor_their_exact_times_across_the_grand_
     };
     const auto expectEndpoint = [&](const pugi::xml_node& hairpin, bool start, const Expected& expected,
                                     const std::optional<std::string>& anchorStaff, bool expectOffset) {
-        const std::optional<MeiHairpinEndpoint> endpoint = exportedHairpinEndpoint(hairpin, positions, start);
+        const std::optional<MeiSpannerEndpoint> endpoint = exportedSpannerEndpoint(hairpin, positions, start);
         ASSERT_TRUE(endpoint.has_value()) << hairpin.name() << (start ? " start" : " end");
         EXPECT_EQ(endpoint->measure, expected.measure) << (start ? "start" : "end");
         EXPECT_NEAR(endpoint->beat + endpoint->offset, expected.beat, 0.0001) << (start ? "start" : "end");
@@ -1805,6 +1805,97 @@ TEST_F(Mei_Tests, mei_export_hairpins_anchor_their_exact_times_across_the_grand_
     expectEndpoint(betweenOnsets, false, { lastBarNumber, finalBarlineBeat }, std::nullopt, true);
     expectEndpoint(line, true, { "2", 2.125 }, "1", true);
     expectEndpoint(line, false, { "3", 1.0 }, "1", false);
+}
+
+Pedal* addTestPedal(Score* score, track_idx_t track, const Fraction& tick, const Fraction& tick2)
+{
+    Pedal* pedal = Factory::createPedal(score->dummy()->segment());
+    pedal->setTick(tick);
+    pedal->setTick2(tick2);
+    pedal->setTrack(track);
+    pedal->setTrack2(track);
+    pedal->setAnchor(Spanner::Anchor::SEGMENT);
+    score->addSpanner(pedal);
+    return pedal;
+}
+
+TEST_F(Mei_Tests, mei_export_pedals_anchor_their_exact_times_inside_held_notes) {
+    auto exportFunc = [](Score* score, const muse::io::path_t& path) -> Err {
+        MeiWriter meiWriter;
+        return meiWriter.writeScore(score, path);
+    };
+
+    // 4/4 grand staff. The lower staff holds a whole note in every bar. The upper staff plays
+    // quarters in bar 1, holds a whole note in bar 2 and plays two half notes in bar 3.
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-held-notes-01.mscx", false);
+    ASSERT_TRUE(score);
+    const Measure* bar1 = score->firstMeasure();
+    ASSERT_TRUE(bar1);
+    const Measure* bar2 = bar1->nextMeasure();
+    ASSERT_TRUE(bar2);
+    const Measure* bar3 = bar2->nextMeasure();
+    ASSERT_TRUE(bar3);
+    ASSERT_EQ(bar3, score->lastMeasure());
+    const Fraction quarter(1, 4);
+    const track_idx_t lowerStaff = staff2track(1);
+    // Pressed under the lower staff's whole note where only the upper staff starts a note, and
+    // changed where both staves hold their notes.
+    addTestPedal(score, lowerStaff, bar1->tick() + quarter, bar2->tick() + quarter * 2);
+    // Pressed again there, and changed where only the upper staff starts a note.
+    addTestPedal(score, lowerStaff, bar2->tick() + quarter * 2, bar3->tick() + quarter * 2);
+    // Pressed again there, and held to the final barline.
+    addTestPedal(score, lowerStaff, bar3->tick() + quarter * 2, score->endTick());
+    score->setLayoutAll();
+    score->doLayout();
+
+    const String outputName = u"pianomania-pedal-held-notes.test.mei";
+    ASSERT_TRUE(ScoreRW::saveScore(score, outputName, exportFunc));
+    delete score;
+
+    pugi::xml_document document;
+    ASSERT_TRUE(document.load_string(readTestTextFile(outputName).c_str()));
+    std::map<std::string, MeiExportedAnchorPosition> positions;
+    collectExportedAnchorPositions(document, "", "", positions);
+    std::vector<pugi::xml_node> pedals;
+    for (const pugi::xpath_node& node : document.select_nodes("//pedal")) {
+        pedals.push_back(node.node());
+    }
+    // Every pedal Composer engraves reaches the MEI with its rendered lines.
+    ASSERT_EQ(pedals.size(), 3u);
+    for (const pugi::xml_node& pedal : pedals) {
+        EXPECT_TRUE(pedal.attribute("pm:pedal-lines")) << pedal.attribute("xml:id").value();
+    }
+
+    struct Expected {
+        std::string measure;
+        std::string staff;
+        double beat;
+        bool offset;
+    };
+    const auto expectEndpoint = [&](const pugi::xml_node& pedal, bool start, const Expected& expected) {
+        const std::optional<MeiSpannerEndpoint> endpoint = exportedSpannerEndpoint(pedal, positions, start);
+        ASSERT_TRUE(endpoint.has_value()) << pedal.attribute("xml:id").value() << (start ? " start" : " end");
+        EXPECT_EQ(endpoint->measure, expected.measure) << (start ? "start" : "end");
+        EXPECT_EQ(endpoint->staff, expected.staff) << (start ? "start" : "end");
+        EXPECT_NEAR(endpoint->beat + endpoint->offset, expected.beat, 0.0001) << (start ? "start" : "end");
+        EXPECT_EQ(endpoint->hasOffset, expected.offset) << (start ? "start" : "end");
+    };
+
+    // The upper staff's note at the pedal's own time, never the lower staff's note held from beat 1.
+    expectEndpoint(pedals[0], true, { "1", "1", 2.0, false });
+    // No note starts at beat 3 of bar 2: the latest onset before it, nearest the pedal's staff first,
+    // and the rest of the time as @endto.
+    expectEndpoint(pedals[0], false, { "2", "2", 3.0, true });
+    expectEndpoint(pedals[1], true, { "2", "2", 3.0, true });
+    expectEndpoint(pedals[1], false, { "3", "1", 3.0, false });
+    expectEndpoint(pedals[2], true, { "3", "1", 3.0, false });
+    expectEndpoint(pedals[2], false, { "3", "1", 5.0, true });
+
+    // A release and the next press at the same time name the same element at the same offset, so
+    // Practice draws a pedal change there.
+    EXPECT_STREQ(pedals[0].attribute("endid").value(), pedals[1].attribute("startid").value());
+    EXPECT_STREQ(pedals[0].attribute("endto").value(), pedals[1].attribute("startto").value());
+    EXPECT_STREQ(pedals[1].attribute("endid").value(), pedals[2].attribute("startid").value());
 }
 
 TEST_F(Mei_Tests, mei_export_hidden_tuplet_semantic_visibility_matches_drawn_geometry) {
@@ -3026,39 +3117,47 @@ TEST_F(Mei_Tests, mei_pedal_01) {
     meiReadTest("pedal-01");
 }
 
-TEST_F(Mei_Tests, mei_export_final_barline_pedal_keeps_rendered_geometry_without_endid) {
-    // The last pedal runs to the final barline, so it has no end ChordRest.
-    // It must not invent an endid, but its page-owned rendered segments are
-    // real and must reach Practice.
+TEST_F(Mei_Tests, mei_export_final_barline_pedal_binds_its_last_onset_and_keeps_rendered_geometry) {
+    // The last pedal runs to the final barline, where no note starts. Its @endid names the latest
+    // onset before the barline, @endto carries the rest of the time, and its page-owned rendered
+    // segments reach Practice.
     auto exportFunc = [](Score* score, const muse::io::path_t& path) -> Err {
         MeiWriter meiWriter;
         return meiWriter.writeScore(score, path);
     };
 
-    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-unresolved-end-01.mscx", false);
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-final-barline-01.mscx", false);
     ASSERT_TRUE(score);
+    const Measure* lastBar = score->lastMeasure();
+    ASSERT_TRUE(lastBar);
+    const std::string lastBarNumber = std::to_string(lastBar->no() + 1);
+    const double finalBarlineBeat = lastBar->ticks().ticks() / static_cast<double>(TimeSigFrac(lastBar->timesig()).dUnitTicks()) + 1.0;
 
-    const String outputName = u"pedal-unresolved-end-01.test.mei";
-    bool output = ScoreRW::saveScore(score, outputName, exportFunc);
-    ASSERT_TRUE(output);
+    const String outputName = u"pedal-final-barline-01.test.mei";
+    ASSERT_TRUE(ScoreRW::saveScore(score, outputName, exportFunc));
     delete score;
 
-    const std::string meiText = readTestTextFile(outputName);
-    const std::vector<std::string> pedalTags = collectStartTags(meiText, "pedal");
+    pugi::xml_document document;
+    ASSERT_TRUE(document.load_string(readTestTextFile(outputName).c_str()));
+    std::map<std::string, MeiExportedAnchorPosition> positions;
+    collectExportedAnchorPositions(document, "", "", positions);
+    const pugi::xpath_node_set pedals = document.select_nodes("//pedal");
+    ASSERT_GT(pedals.size(), 0u);
 
-    ASSERT_GT(pedalTags.size(), 0u);
-
-    size_t openEndedTagCount = 0;
-    for (const std::string& tag : pedalTags) {
-        EXPECT_TRUE(xmlAttributeValue(tag, "startid").has_value());
-        EXPECT_TRUE(xmlAttributeValue(tag, "pm:x1y1x2y2").has_value());
-        EXPECT_TRUE(xmlAttributeValue(tag, "pm:pedal-lines").has_value());
-        if (!xmlAttributeValue(tag, "endid").has_value()) {
-            openEndedTagCount++;
+    size_t finalBarlineEnds = 0;
+    for (const pugi::xpath_node& node : pedals) {
+        const pugi::xml_node pedal = node.node();
+        EXPECT_TRUE(pedal.attribute("pm:x1y1x2y2")) << pedal.attribute("xml:id").value();
+        EXPECT_TRUE(pedal.attribute("pm:pedal-lines")) << pedal.attribute("xml:id").value();
+        ASSERT_TRUE(exportedSpannerEndpoint(pedal, positions, true).has_value()) << pedal.attribute("xml:id").value();
+        const std::optional<MeiSpannerEndpoint> end = exportedSpannerEndpoint(pedal, positions, false);
+        ASSERT_TRUE(end.has_value()) << pedal.attribute("xml:id").value();
+        if (end->measure == lastBarNumber && std::abs(end->beat + end->offset - finalBarlineBeat) < 0.0001) {
+            EXPECT_TRUE(end->hasOffset) << pedal.attribute("xml:id").value();
+            ++finalBarlineEnds;
         }
     }
-
-    EXPECT_GT(openEndedTagCount, 0u);
+    EXPECT_GT(finalBarlineEnds, 0u);
 }
 
 TEST_F(Mei_Tests, mei_export_connected_pedal_includes_owned_rendered_segments) {
