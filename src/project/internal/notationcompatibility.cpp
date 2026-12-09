@@ -992,11 +992,13 @@ QJsonObject mu::project::notationcompatibility::analyzeMei(const QByteArray& mei
             if (firstStaffDefinition < 0) firstStaffDefinition = index;
         }
     }
-    // A trill on a note that ties on plays across the tie in the MIDI, where the game finds no written note to bind.
+    // The game binds a trill's notes through its note's ties. A trill whose wavy line starts on a note that ties on
+    // strikes the tied note again in the MIDI, and the game finds no written note for that strike.
     for (int index = 0; index < items.size(); ++index) {
         const XmlItem& item = items[index];
-        if (item.name == "trill" && tiedNotes.contains(item.attributes["startid"].toString().remove('#'))) {
-            addFinding(report, "ornament-trill-tie", "trill", "Trills over ties", "unbound_ordinary_midi_occurrence",
+        if (item.name == "trill" && item.attributes["extender"].toString() == "true"
+            && tiedNotes.contains(item.attributes["startid"].toString().remove('#'))) {
+            addFinding(report, "ornament-trill-tie", "trill", "Trill lines over ties", "unbound_ordinary_midi_occurrence",
                        item.location, "playback", "mei_item", true, "", {"structure", "playback", "input", "scoring"});
         }
     }
@@ -1329,8 +1331,8 @@ MusicianIssue musicianIssue(const QJsonObject& report, const QJsonObject& row)
                 : missing == "to-coda" ? QString("The %1%2 has no To Coda to leave from: add a To Coda where the music goes to the coda.").arg(jump, where)
                 : QString("The %1%2 has no Coda after it: add a Coda where the coda starts.").arg(jump, where);
         } else if (feature == "ornament-trill-tie") {
-            issue.title = "Trills over ties";
-            issue.explanation = QString("Pianomania can’t play a trill over a tied note%1: remove the tie, or write the trilled note as one longer note.").arg(where);
+            issue.title = "Trill lines over ties";
+            issue.explanation = QString("Pianomania can’t play a trill line over a tied note%1: remove the line or the tie, or write the trilled note as one longer note.").arg(where);
         } else if (feature == "piano-staff-topology" && variant == "top-staff-hidden") {
             issue.title = "Staff layout";
             issue.explanation = "Pianomania can’t play this score while its top staff is hidden: show it in the Instruments panel.";
