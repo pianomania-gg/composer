@@ -304,14 +304,16 @@ const ChordRest *findExportedSpannerEndpointAtTick(Spanner *spanner,
                                                    bool start);
 
 /**
- * Where a hairpin starts or ends in the exported MEI. A hairpin runs between
- * two exact times, Spanner::tick and Spanner::tick2, and Game Mode places it
- * between the times of its @startid and @endid elements.
+ * Where a hairpin or pedal starts or ends in the exported MEI. Each runs
+ * between two exact times, Spanner::tick and Spanner::tick2. Game Mode places a
+ * hairpin between the times of its @startid and @endid elements, and Practice
+ * draws a pedal change where one pedal's @endid names the next one's @startid.
  *
- * When an exported ChordRest of the hairpin's part starts exactly at the
- * endpoint's time, it is the anchor: the hairpin's own voice first, then its
- * staff's other voices, then the part's other staves. The hairpin keeps its
- * own @staff, so an anchor in the other staff gives only the time.
+ * When an exported ChordRest of the spanner's part starts exactly at the
+ * endpoint's time, it is the anchor: the spanner's own voice first, then its
+ * staff's other voices, then the part's other staves. An anchor in another
+ * staff gives only the time: a hairpin keeps its own @staff, and a pedal is
+ * placed by its rendered lines.
  *
  * When nothing in the part starts at that time (it falls inside held notes in
  * every staff, or on the final barline), the anchor is the part's latest
@@ -321,22 +323,22 @@ const ChordRest *findExportedSpannerEndpointAtTick(Spanner *spanner,
  *
  * No such anchor exists only when the part exports no ChordRest in that bar.
  */
-std::optional<ExportedHairpinEndpoint>
-findExportedHairpinEndpoint(Spanner *hairpin, bool start) {
-  const Score *score = hairpin ? hairpin->score() : nullptr;
+std::optional<ExportedSpannerEndpoint>
+findExportedSpannerEndpoint(Spanner *spanner, bool start) {
+  const Score *score = spanner ? spanner->score() : nullptr;
   if (!score) {
     return std::nullopt;
   }
-  const Fraction tick = start ? hairpin->tick() : hairpin->tick2();
-  const track_idx_t track = start ? hairpin->track() : hairpin->effectiveTrack2();
+  const Fraction tick = start ? spanner->tick() : spanner->tick2();
+  const track_idx_t track = start ? spanner->track() : spanner->effectiveTrack2();
   const track_idx_t trackCount = score->ntracks();
   if (track >= trackCount) {
     return std::nullopt;
   }
 
-  if (const ChordRest *own = findExportedSpannerEndpointAtTick(hairpin, start);
+  if (const ChordRest *own = findExportedSpannerEndpointAtTick(spanner, start);
       own && own->tick() == tick) {
-    return ExportedHairpinEndpoint{ own, Fraction(0, 1) };
+    return ExportedSpannerEndpoint{ own, Fraction(0, 1) };
   }
 
   const std::vector<staff_idx_t> staves =
@@ -347,7 +349,7 @@ findExportedHairpinEndpoint(Spanner *hairpin, bool start) {
     for (staff_idx_t staffIdx : staves) {
       if (const ChordRest *atTick =
               exportedChordRestInStaff(segment, staffIdx, trackCount)) {
-        return ExportedHairpinEndpoint{ atTick, Fraction(0, 1) };
+        return ExportedSpannerEndpoint{ atTick, Fraction(0, 1) };
       }
     }
   }
@@ -374,7 +376,7 @@ findExportedHairpinEndpoint(Spanner *hairpin, bool start) {
       for (staff_idx_t staffIdx : staves) {
         if (const ChordRest *before =
                 exportedChordRestInStaff(segment, staffIdx, trackCount)) {
-          return ExportedHairpinEndpoint{ before, tick - before->tick() };
+          return ExportedSpannerEndpoint{ before, tick - before->tick() };
         }
       }
     }
@@ -384,20 +386,19 @@ findExportedHairpinEndpoint(Spanner *hairpin, bool start) {
 
 const ChordRest *findExportedSpannerEndpointAnchor(Spanner *spanner,
                                                     bool start) {
-  if (spanner && spanner->isHairpin()) {
-    const std::optional<ExportedHairpinEndpoint> endpoint =
-        findExportedHairpinEndpoint(spanner, start);
+  if (spanner && (spanner->isHairpin() || spanner->isPedal())) {
+    const std::optional<ExportedSpannerEndpoint> endpoint =
+        findExportedSpannerEndpoint(spanner, start);
     return endpoint ? endpoint->anchor : nullptr;
   }
   if (const ChordRest *direct = findExportedSpannerEndpointAtTick(spanner, start)) {
     return direct;
   }
-  // A visible Pedal or Ottava whose start falls on a hidden/gap rest or a tick
-  // where only the other staff has an onset still needs an exported start
-  // anchor so the spanner is never silently dropped, provided it actually has
-  // at least one valid drawn segment on a page. Pedals keep their documented
-  // unresolved-end export when start == false.
-  if (start && spanner && (spanner->isPedal() || spanner->isOttava())) {
+  // A visible Ottava whose start falls on a hidden/gap rest or a tick where
+  // only the other staff has an onset still needs an exported start anchor so
+  // the spanner is never silently dropped, provided it actually has at least
+  // one valid drawn segment on a page.
+  if (start && spanner && spanner->isOttava()) {
     bool hasValidDrawnSegment = false;
     for (const SpannerSegment *seg : spanner->spannerSegments()) {
       if (!seg || !seg->system() || !seg->system()->page()) {
@@ -418,8 +419,8 @@ const ChordRest *findExportedSpannerEndpointAnchor(Spanner *spanner,
     if (!hasValidDrawnSegment) {
       return nullptr;
     }
-    const std::optional<ExportedHairpinEndpoint> fallback =
-        findExportedHairpinEndpoint(spanner, true);
+    const std::optional<ExportedSpannerEndpoint> fallback =
+        findExportedSpannerEndpoint(spanner, true);
     return fallback ? fallback->anchor : nullptr;
   }
   return nullptr;
@@ -1619,8 +1620,8 @@ bool MeiExporter::validateDanceShowSpans() {
 bool MeiExporter::prepareSpannerEndpointAnchors() {
   m_spannerStartAnchors.clear();
   m_spannerEndAnchors.clear();
-  m_hairpinStartOffsets.clear();
-  m_hairpinEndOffsets.clear();
+  m_spannerStartOffsets.clear();
+  m_spannerEndOffsets.clear();
 
   for (const auto &[tick, spanner] : m_score->spannerMap().map()) {
     UNUSED(tick);
@@ -1636,20 +1637,23 @@ bool MeiExporter::prepareSpannerEndpointAnchors() {
       continue;
     }
 
-    if (spanner->isHairpin()) {
+    if (spanner->isHairpin() || spanner->isPedal()) {
       if (!shouldExportStaff(spanner->staff())) {
         continue;
       }
       // Practice and Game Mode draw every hairpin between its two anchors,
-      // so a hairpin that cannot name both is an export failure, never a
-      // silently dropped mark.
-      const std::optional<ExportedHairpinEndpoint> start =
-          findExportedHairpinEndpoint(spanner, true);
-      const std::optional<ExportedHairpinEndpoint> end =
-          findExportedHairpinEndpoint(spanner, false);
+      // and Practice draws a pedal only from its start anchor and joins a
+      // pedal change by the anchor the release and the press share. A
+      // hairpin or pedal that cannot name both ends is an export failure,
+      // never a silently dropped mark.
+      const std::optional<ExportedSpannerEndpoint> start =
+          findExportedSpannerEndpoint(spanner, true);
+      const std::optional<ExportedSpannerEndpoint> end =
+          findExportedSpannerEndpoint(spanner, false);
       if (!start || !end) {
         LOGE() << "MEI export found no exported ChordRest to anchor the "
-               << (start ? "end" : "start") << " of the hairpin at ticks "
+               << (start ? "end" : "start") << " of the "
+               << spanner->typeName() << " at ticks "
                << spanner->tick().ticks() << "-" << spanner->tick2().ticks()
                << " in staff " << spanner->staffIdx() + 1;
         return false;
@@ -1657,10 +1661,10 @@ bool MeiExporter::prepareSpannerEndpointAnchors() {
       m_spannerStartAnchors.emplace(start->anchor, spanner);
       m_spannerEndAnchors.emplace(end->anchor, spanner);
       if (start->offset.isNotZero()) {
-        m_hairpinStartOffsets.emplace(spanner, *start);
+        m_spannerStartOffsets.emplace(spanner, *start);
       }
       if (end->offset.isNotZero()) {
-        m_hairpinEndOffsets.emplace(spanner, *end);
+        m_spannerEndOffsets.emplace(spanner, *end);
       }
       continue;
     }
@@ -5130,7 +5134,7 @@ bool MeiExporter::writeDir(const TextLineBase *dir,
   }
 
   if (hairpin) {
-    this->writeHairpinEndpointOffsets(dirNode, hairpin);
+    this->writeSpannerEndpointOffsets(dirNode, hairpin);
   }
 
   this->writeLines(dirNode, meiLines);
@@ -5532,7 +5536,7 @@ bool MeiExporter::writeHairpin(const Hairpin *hairpin,
     }
   }
 
-  this->writeHairpinEndpointOffsets(hairpinNode, hairpin);
+  this->writeSpannerEndpointOffsets(hairpinNode, hairpin);
 
   // Add the node to the map of open control events
   this->addNodeToOpenControlEvents(hairpinNode, hairpin, startid);
@@ -5541,28 +5545,28 @@ bool MeiExporter::writeHairpin(const Hairpin *hairpin,
 }
 
 /**
- * Write @startto and @endto for a hairpin endpoint that falls after its
- * anchor's onset: the time from that onset to the endpoint, in beats (the
+ * Write @startto and @endto for a hairpin or pedal endpoint that falls after
+ * its anchor's onset: the time from that onset to the endpoint, in beats (the
  * time signature's denominator unit) of the anchor's bar, the unit of the
  * anchor's exported @beat.
  */
-void MeiExporter::writeHairpinEndpointOffsets(pugi::xml_node node,
-                                              const Hairpin *hairpin) const {
-  const auto write = [this, &node, hairpin](
-                         const std::map<const Spanner *, ExportedHairpinEndpoint> &offsets,
+void MeiExporter::writeSpannerEndpointOffsets(pugi::xml_node node,
+                                              const Spanner *spanner) const {
+  const auto write = [this, &node, spanner](
+                         const std::map<const Spanner *, ExportedSpannerEndpoint> &offsets,
                          const char *attribute) {
-    const auto found = offsets.find(hairpin);
+    const auto found = offsets.find(spanner);
     if (found == offsets.end()) {
       return;
     }
-    const ExportedHairpinEndpoint &endpoint = found->second;
+    const ExportedSpannerEndpoint &endpoint = found->second;
     const double ticksPerBeat =
         TimeSigFrac(endpoint.anchor->measure()->timesig()).dUnitTicks();
     node.append_attribute(attribute) =
         formatBeatPosition(endpoint.offset.ticks() / ticksPerBeat).c_str();
   };
-  write(m_hairpinStartOffsets, "startto");
-  write(m_hairpinEndOffsets, "endto");
+  write(m_spannerStartOffsets, "startto");
+  write(m_spannerEndOffsets, "endto");
 }
 
 /**
@@ -5776,9 +5780,9 @@ bool MeiExporter::writePedal(const Pedal *pedal, const std::string &startid) {
   }
 
   // Pianomania: retain the collision-aware laid-out pedal span rather than
-  // exporting its note anchors. A valid pedal can end at the score's final
-  // barline without an end ChordRest, so page-owned rendered segments require
-  // only a resolved start anchor.
+  // exporting its note anchors. A pedal can start or end where its own staff
+  // has no ChordRest (inside a held note, or at the final barline), so
+  // page-owned rendered segments require only the exported start anchor.
   const bool hasResolvedStartAnchor
       = (pedal->startElement() && startAnchorPage.has_value())
         || (!startid.empty() && !ownedSegments.empty());
@@ -5815,6 +5819,8 @@ bool MeiExporter::writePedal(const Pedal *pedal, const std::string &startid) {
       pedalNode.append_attribute("pm:pedal-lines") = pedalLineData.c_str();
     }
   }
+
+  this->writeSpannerEndpointOffsets(pedalNode, pedal);
 
   // Add the node to the map of open control events
   this->addNodeToOpenControlEvents(pedalNode, pedal, startid);
