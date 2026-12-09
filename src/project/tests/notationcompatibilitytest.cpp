@@ -220,18 +220,23 @@ TEST(NotationCompatibility, PickupBarsAreNumberedAsComposerShowsThem)
     EXPECT_EQ(problems.first().explanation,
               QString("Pianomania can’t read the clef in bars 1 and 2: change it to a treble clef or a bass clef."));
 }
-TEST(NotationCompatibility, TrillOverATieIsRefused)
+TEST(NotationCompatibility, TrillOverATieIsAdmittedAndItsLineOverATieIsRefused)
 {
     const QByteArray trill = "<trill xml:id='t1' startid='#n1'/>";
+    const QByteArray trillLine = "<trill xml:id='t1' startid='#n1' extender='true' endid='#n2'/>";
     const QByteArray tie = "<tie xml:id='ti1' startid='#n1' endid='#n2'/>";
     EXPECT_TRUE(admits(analyze(measures({ trill, "" }))));
+    EXPECT_TRUE(admits(analyze(measures({ trillLine, "" }))));
     EXPECT_TRUE(admits(analyze(measures({ tie, "" }))));
-    const QJsonObject report = analyze(measures({ tie + trill, "" }));
+    EXPECT_TRUE(admits(analyze(measures({ tie + trill, "" }))));
+    const QJsonObject report = analyze(measures({ tie + trillLine, "" }));
     EXPECT_FALSE(admits(report));
     const QList<FatalProblem> problems = fatalProblems(report);
     ASSERT_EQ(problems.size(), 1);
     EXPECT_EQ(problems.first().bar, 1);
-    EXPECT_EQ(problems.first().title, "Trills over ties");
+    EXPECT_EQ(problems.first().title, "Trill lines over ties");
+    EXPECT_EQ(problems.first().explanation,
+              QString("Pianomania can’t play a trill line over a tied note in bar 1: remove the line or the tie, or write the trilled note as one longer note."));
 }
 TEST(NotationCompatibility, HiddenTopStaffIsRefusedForTheWholeScore)
 {
