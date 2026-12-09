@@ -1898,6 +1898,180 @@ TEST_F(Mei_Tests, mei_export_pedals_anchor_their_exact_times_inside_held_notes) 
     EXPECT_STREQ(pedals[1].attribute("endid").value(), pedals[2].attribute("startid").value());
 }
 
+TEST_F(Mei_Tests, mei_export_gradual_tempo_change_ending_inside_held_notes_names_its_end) {
+    auto exportFunc = [](Score* score, const muse::io::path_t& path) -> Err {
+        MeiWriter meiWriter;
+        return meiWriter.writeScore(score, path);
+    };
+
+    // The grand staff of the pedal test above. A rit. runs from beat 2 of bar 1, where the upper
+    // staff starts a note, to beat 3 of bar 2, where both staves hold the whole notes they started
+    // on beat 1.
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-held-notes-01.mscx", false);
+    ASSERT_TRUE(score);
+    const Measure* bar1 = score->firstMeasure();
+    ASSERT_TRUE(bar1 && bar1->nextMeasure());
+    const Measure* bar2 = bar1->nextMeasure();
+    const Fraction quarter(1, 4);
+    GradualTempoChange* ritardando = Factory::createGradualTempoChange(score->dummy()->segment());
+    ritardando->setTempoChangeType(GradualTempoChangeType::Ritardando);
+    ritardando->setBeginText(u"rit.");
+    ritardando->setTick(bar1->tick() + quarter);
+    ritardando->setTick2(bar2->tick() + quarter * 2);
+    ritardando->setTrack(0);
+    ritardando->setTrack2(0);
+    score->addSpanner(ritardando);
+    score->setLayoutAll();
+    score->doLayout();
+
+    const String outputName = u"pianomania-gradual-tempo-change-held-notes.test.mei";
+    ASSERT_TRUE(ScoreRW::saveScore(score, outputName, exportFunc));
+    delete score;
+
+    pugi::xml_document document;
+    ASSERT_TRUE(document.load_string(readTestTextFile(outputName).c_str()));
+    std::map<std::string, MeiExportedAnchorPosition> positions;
+    collectExportedAnchorPositions(document, "", "", positions);
+    const pugi::xpath_node_set lines = document.select_nodes("//dir[@extender='true']");
+    ASSERT_EQ(lines.size(), 1u);
+    const pugi::xml_node line = lines.first().node();
+
+    const std::optional<MeiSpannerEndpoint> start = exportedSpannerEndpoint(line, positions, true);
+    ASSERT_TRUE(start.has_value());
+    EXPECT_EQ(start->measure, "1");
+    EXPECT_EQ(start->staff, "1");
+    EXPECT_NEAR(start->beat, 2.0, 0.0001);
+    EXPECT_FALSE(start->hasOffset);
+    // Nothing starts at the rit.'s end: it names the upper staff's held note and the time after it
+    // as @endto, so Game Mode draws the dashes to beat 3.
+    const std::optional<MeiSpannerEndpoint> end = exportedSpannerEndpoint(line, positions, false);
+    ASSERT_TRUE(end.has_value());
+    EXPECT_EQ(end->measure, "2");
+    EXPECT_EQ(end->staff, "1");
+    EXPECT_NEAR(end->beat, 1.0, 0.0001);
+    EXPECT_TRUE(end->hasOffset);
+    EXPECT_NEAR(end->beat + end->offset, 3.0, 0.0001);
+}
+
+TEST_F(Mei_Tests, mei_export_ottava_over_a_hidden_rest_names_the_notes_crossing_into_its_staff) {
+    auto exportFunc = [](Score* score, const muse::io::path_t& path) -> Err {
+        MeiWriter meiWriter;
+        return meiWriter.writeScore(score, path);
+    };
+
+    // 4/4 grand staff. In the first half of bar 1 the upper staff has only a hidden rest, and the
+    // lower staff's second and fourth eighths cross into the upper staff. An 8vb on the upper staff
+    // covers that half bar.
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"ottava-cross-staff-01.mscx", false);
+    ASSERT_TRUE(score);
+    const Measure* bar1 = score->firstMeasure();
+    ASSERT_TRUE(bar1);
+    Ottava* ottava = Factory::createOttava(score->dummy());
+    ottava->setOttavaType(OttavaType::OTTAVA_8VB);
+    ottava->setTick(bar1->tick());
+    ottava->setTick2(bar1->tick() + Fraction(1, 2));
+    ottava->setTrack(0);
+    ottava->setTrack2(0);
+    score->addSpanner(ottava);
+    score->setLayoutAll();
+    score->doLayout();
+    ASSERT_FALSE(ottava->spannerSegments().empty());
+    // The hidden rest draws nothing, so the line runs to the end of its time: the end of the half bar.
+    const SpannerSegment* line = ottava->frontSegment();
+    ASSERT_TRUE(line);
+    const Segment* halfBar = bar1->findSegment(SegmentType::ChordRest, bar1->tick() + Fraction(1, 2));
+    ASSERT_TRUE(halfBar);
+    EXPECT_NEAR(line->pos().x() + line->pos2().x(), halfBar->x() + bar1->x(), ottava->spatium());
+
+    const String outputName = u"pianomania-ottava-cross-staff.test.mei";
+    ASSERT_TRUE(ScoreRW::saveScore(score, outputName, exportFunc));
+    delete score;
+
+    pugi::xml_document document;
+    ASSERT_TRUE(document.load_string(readTestTextFile(outputName).c_str()));
+    const pugi::xpath_node_set octaves = document.select_nodes("//octave");
+    ASSERT_EQ(octaves.size(), 1u);
+    const pugi::xml_node octave = octaves.first().node();
+    EXPECT_STREQ(octave.attribute("staff").value(), "1");
+    EXPECT_STREQ(octave.attribute("dis.place").value(), "below");
+    EXPECT_TRUE(octave.attribute("pm:segments"));
+
+    const auto anchor = [&document](const pugi::xml_node& spanner, const char* attribute) {
+        const std::string reference = spanner.attribute(attribute).value();
+        EXPECT_GT(reference.size(), 1u) << attribute;
+        const std::string id = reference.size() > 1 ? reference.substr(1) : std::string();
+        return document.find_node([&id](const pugi::xml_node& node) {
+            return !id.empty() && id == node.attribute("xml:id").value();
+        });
+    };
+    // Game Mode draws the line on its start note's staff, from that note to the end note. Both are
+    // the lower staff's notes drawn in the upper staff: the second eighth and the fourth.
+    const pugi::xml_node start = anchor(octave, "startid");
+    const pugi::xml_node end = anchor(octave, "endid");
+    ASSERT_TRUE(start);
+    ASSERT_TRUE(end);
+    EXPECT_STREQ(start.attribute("staff").value(), "1");
+    EXPECT_NEAR(start.attribute("beat").as_double(), 1.5, 0.0001);
+    EXPECT_STREQ(end.attribute("staff").value(), "1");
+    EXPECT_NEAR(end.attribute("beat").as_double(), 2.5, 0.0001);
+}
+
+TEST_F(Mei_Tests, mei_export_leaves_out_hidden_pedals_hairpins_and_slurs) {
+    auto exportFunc = [](Score* score, const muse::io::path_t& path) -> Err {
+        MeiWriter meiWriter;
+        return meiWriter.writeScore(score, path);
+    };
+
+    // The grand staff of the pedal test above. Bar 1 shows a pedal, a crescendo and a slur; bar 3
+    // has one of each that the score hides.
+    MasterScore* score = ScoreRW::readScore(MEI_DIR + u"pedal-held-notes-01.mscx", false);
+    ASSERT_TRUE(score);
+    Measure* bar1 = score->firstMeasure();
+    ASSERT_TRUE(bar1);
+    Measure* bar3 = score->lastMeasure();
+    ASSERT_TRUE(bar3 && bar3 != bar1);
+    const track_idx_t lowerStaff = staff2track(1);
+    addTestPedal(score, lowerStaff, bar1->tick(), bar1->endTick());
+    addTestPedal(score, lowerStaff, bar3->tick(), bar3->endTick())->setVisible(false);
+    addTestHairpin(score, HairpinType::CRESC_HAIRPIN, 0, bar1->tick(), bar1->endTick());
+    addTestHairpin(score, HairpinType::DIM_HAIRPIN, 0, bar3->tick(), bar3->endTick())->setVisible(false);
+    const auto addSlur = [score](Measure* bar) {
+        ChordRest* from = bar->first(SegmentType::ChordRest)->cr(0);
+        ChordRest* to = bar->last(SegmentType::ChordRest)->cr(0);
+        Slur* slur = Factory::createSlur(score->dummy());
+        slur->setTick(from->tick());
+        slur->setTick2(to->tick());
+        slur->setTrack(0);
+        slur->setTrack2(0);
+        slur->setStartElement(from);
+        slur->setEndElement(to);
+        score->addSpanner(slur);
+        return slur;
+    };
+    addSlur(bar1);
+    addSlur(bar3)->setVisible(false);
+    score->setLayoutAll();
+    score->doLayout();
+
+    const String outputName = u"pianomania-hidden-marks.test.mei";
+    ASSERT_TRUE(ScoreRW::saveScore(score, outputName, exportFunc));
+    delete score;
+
+    pugi::xml_document document;
+    ASSERT_TRUE(document.load_string(readTestTextFile(outputName).c_str()));
+    std::map<std::string, MeiExportedAnchorPosition> positions;
+    collectExportedAnchorPositions(document, "", "", positions);
+    // Practice and Game Mode draw every exported mark, so each kind keeps only the one the score
+    // shows, in bar 1.
+    for (const std::string kind : { "pedal", "hairpin", "slur" }) {
+        const pugi::xpath_node_set marks = document.select_nodes(("//" + kind).c_str());
+        ASSERT_EQ(marks.size(), 1u) << kind;
+        const std::optional<MeiSpannerEndpoint> start = exportedSpannerEndpoint(marks.first().node(), positions, true);
+        ASSERT_TRUE(start.has_value()) << kind;
+        EXPECT_EQ(start->measure, "1") << kind;
+    }
+}
+
 TEST_F(Mei_Tests, mei_export_hidden_tuplet_semantic_visibility_matches_drawn_geometry) {
     auto exportFunc = [](Score* score, const muse::io::path_t& path) -> Err {
         MeiWriter meiWriter;
