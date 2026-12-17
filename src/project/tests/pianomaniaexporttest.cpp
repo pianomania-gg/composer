@@ -675,6 +675,15 @@ TEST(Project_PianomaniaCoordinatedExportTest, StaffScaleSetsTheCanonicalMeiStaff
     EXPECT_TRUE(doubledMei.contains("upperLeftY=\"7.500\" lowerRightX=\"10.000\""))
         << "A larger staff keeps the catalog page";
 
+    QTemporaryDir largerDirectory;
+    ASSERT_TRUE(largerDirectory.isValid());
+    const auto larger = exportWithStaffScale(u"1.15", largerDirectory);
+    ASSERT_TRUE(larger.ret) << larger.ret.toString();
+    const QByteArray largerMei = readFile(largerDirectory.filePath("song.mei"));
+    EXPECT_TRUE(largerMei.contains("pm:spatium=\"0.080500\""));
+    EXPECT_TRUE(largerMei.contains("upperLeftY=\"7.500\" lowerRightX=\"10.000\""))
+        << "A larger staff keeps the catalog page";
+
     QTemporaryDir unsupportedDirectory;
     ASSERT_TRUE(unsupportedDirectory.isValid());
     const auto unsupported = exportWithStaffScale(u"3", unsupportedDirectory);

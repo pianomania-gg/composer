@@ -4683,14 +4683,17 @@ TEST_F(Engraving_PianomaniaPrettifyTests, staffCenteredHairpinTakesTheBandWithou
     delete score;
 }
 
-TEST_F(Engraving_PianomaniaPrettifyTests, staffScaleTagNamesOnlySupportedMultiples)
+TEST_F(Engraving_PianomaniaPrettifyTests, staffScaleTagNamesOnlySupportedSizes)
 {
-    using mu::engraving::pm::parseStaffScale;
-    EXPECT_EQ(parseStaffScale(u""), std::optional<int>(1));
-    EXPECT_EQ(parseStaffScale(u"1"), std::optional<int>(1));
-    EXPECT_EQ(parseStaffScale(u"2"), std::optional<int>(2));
-    for (const char16_t* unsupported : { u"0", u"3", u"02", u"2.0", u" 2", u"double" }) {
-        EXPECT_FALSE(parseStaffScale(String(unsupported)).has_value()) << String(unsupported).toStdString();
+    using namespace mu::engraving::pm;
+    EXPECT_EQ(parseStaffSize(u""), &CATALOG_STAFF_SIZE);
+    EXPECT_EQ(parseStaffSize(u"1"), &CATALOG_STAFF_SIZE);
+    ASSERT_TRUE(parseStaffSize(u"1.15"));
+    EXPECT_DOUBLE_EQ(parseStaffSize(u"1.15")->spatiumIn, 0.0805);
+    ASSERT_TRUE(parseStaffSize(u"2"));
+    EXPECT_DOUBLE_EQ(parseStaffSize(u"2")->spatiumIn, 0.14);
+    for (const char16_t* unsupported : { u"0", u"3", u"02", u"2.0", u" 2", u"double", u"1.2", u"1.150", u"115" }) {
+        EXPECT_FALSE(parseStaffSize(String(unsupported))) << String(unsupported).toStdString();
     }
 }
 
@@ -4722,6 +4725,28 @@ TEST_F(Engraving_PianomaniaPrettifyTests, staffScaleKeepsItsStaffSpaceThroughAut
     expectCatalogPage(doubled);
     ASSERT_GT(firstChordRestWidth(catalog), 0.0);
     EXPECT_NEAR(firstChordRestWidth(doubled) / firstChordRestWidth(catalog), 2.0, 0.01);
+    EXPECT_DOUBLE_EQ(doubled->style().styleD(Sid::pageOddLeftMargin), PmPageGeometry::pageMarginIn);
+
+    // The 1.15 staff takes narrower side margins on the same page; the top
+    // margin stays, because Practice's title bar covers it.
+    MasterScore* larger = ScoreRW::readScore(u"pianomania_prettify_data/tempo-indicators.mscx");
+    ASSERT_TRUE(larger);
+    larger->setMetaTag(String(STAFF_SCALE_TAG), u"1.15");
+    applyPianomaniaAutoLayout(larger);
+    EXPECT_DOUBLE_EQ(larger->style().spatium(), 0.0805 * DPI);
+    expectCatalogPage(larger);
+    EXPECT_DOUBLE_EQ(larger->style().styleD(Sid::pageOddLeftMargin), 0.35);
+    EXPECT_DOUBLE_EQ(larger->style().styleD(Sid::pageEvenLeftMargin), 0.35);
+    EXPECT_DOUBLE_EQ(larger->style().styleD(Sid::pagePrintableWidth), PmPageGeometry::pageWidthIn - 0.7);
+    EXPECT_DOUBLE_EQ(larger->style().styleD(Sid::pageOddTopMargin), PmPageGeometry::pageMarginIn);
+    EXPECT_DOUBLE_EQ(larger->style().styleD(Sid::pageOddBottomMargin), PmPageGeometry::pageMarginIn);
+    EXPECT_NEAR(firstChordRestWidth(larger) / firstChordRestWidth(catalog), 1.15, 0.01);
+    EXPECT_FALSE(enforcePianomaniaStyle(larger));
+    larger->metaTags().erase(String(STAFF_SCALE_TAG));
+    EXPECT_TRUE(enforcePianomaniaStyle(larger));
+    EXPECT_DOUBLE_EQ(larger->style().spatium(), catalogSpatium);
+    EXPECT_DOUBLE_EQ(larger->style().styleD(Sid::pageOddLeftMargin), PmPageGeometry::pageMarginIn);
+    delete larger;
 
     const std::string savedFileName = testing::TempDir() + "staff-scale-roundtrip.mscx";
     const String savedPath = String::fromUtf8(savedFileName);
