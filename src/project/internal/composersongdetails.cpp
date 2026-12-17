@@ -169,9 +169,10 @@ std::optional<SongDetails> chooseSongDetails(QWidget* parent, const SongDetails&
     auto* staffSize = new QComboBox(&dialog);
     staffSize->setObjectName("songDetailsStaffSize");
     staffSize->setAccessibleName(staffSizeLabel->text());
-    staffSize->addItem(QStringLiteral("1×"), 1);
-    staffSize->addItem(QStringLiteral("2×"), 2);
-    staffSize->setCurrentIndex(qMax(0, staffSize->findData(details.staffScale)));
+    for (const QString& size : { QStringLiteral("1"), QStringLiteral("1.15"), QStringLiteral("2") }) {
+        staffSize->addItem(size + QStringLiteral("×"), size);
+    }
+    staffSize->setCurrentIndex(qMax(0, staffSize->findData(details.staffSize)));
     staffSize->setFixedWidth(112);
     staffSizeLabel->setBuddy(staffSize);
     form->addWidget(staffSizeLabel);
@@ -228,7 +229,7 @@ std::optional<SongDetails> chooseSongDetails(QWidget* parent, const SongDetails&
         result.title = title->text().trimmed();
         for (const auto& row : rows) result.credits.append({row.role->currentData().toString(), row.name->text().trimmed()});
         if (enabled->isChecked()) result.difficultyRating = number->value();
-        result.staffScale = staffSize->currentData().toInt();
+        result.staffSize = staffSize->currentData().toString();
         return result;
     };
     auto update = [&] {

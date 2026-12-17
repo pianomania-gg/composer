@@ -5,7 +5,6 @@
 #pragma once
 
 #include <array>
-#include <optional>
 #include <unordered_map>
 
 #include "../dom/mscore.h"
@@ -27,19 +26,33 @@ struct PmPageGeometry
     static constexpr double spatiumLayoutUnits = spatiumIn * DPI;
 };
 
-// A score may engrave its staves at a whole multiple of the catalog staff
-// space. The page stays 10x7.5 in, so a larger staff fits fewer bars per line.
-// The multiple is stored as a score meta tag; a score without the tag uses 1.
+// A score engraves its staves at one of these sizes. The page stays 10x7.5 in,
+// so a larger staff fits fewer bars per line and fewer lines per page. The
+// size is stored as a score meta tag whose value is the multiple of the
+// catalog staff space; a score without the tag uses the catalog size.
+struct PmStaffSize
+{
+    const char16_t* tagValue;
+    double spatiumIn;
+    // Left and right page margin. The 1.15 staff takes narrower side margins,
+    // so a line holds about as many bars as it does at the catalog size.
+    double sideMarginIn;
+};
+
 inline constexpr char16_t STAFF_SCALE_TAG[] = u"pianomaniaStaffScale";
-inline constexpr int CATALOG_STAFF_SCALE = 1;
-inline constexpr std::array<int, 2> STAFF_SCALES { 1, 2 };
+inline constexpr std::array<PmStaffSize, 3> STAFF_SIZES { {
+    { u"1", PmPageGeometry::spatiumIn, PmPageGeometry::pageMarginIn },
+    { u"1.15", 0.0805, 0.35 },
+    { u"2", 2.0 * PmPageGeometry::spatiumIn, PmPageGeometry::pageMarginIn },
+} };
+inline constexpr const PmStaffSize& CATALOG_STAFF_SIZE = STAFF_SIZES[0];
 
-// The staff scale a tag value names, or nullopt when the value names none of
-// STAFF_SCALES. An empty value is the catalog scale.
-std::optional<int> parseStaffScale(const muse::String& value);
-std::optional<int> staffScale(const Score* score);
+// The staff size a tag value names, or nullptr when the value names none of
+// STAFF_SIZES. An empty value is the catalog size.
+const PmStaffSize* parseStaffSize(const muse::String& value);
+const PmStaffSize* staffSize(const Score* score);
 
-std::unordered_map<Sid, PropertyValue> pianomaniaStyleValues(int staffScale);
+std::unordered_map<Sid, PropertyValue> pianomaniaStyleValues(const PmStaffSize& staffSize);
 
 bool enforcePianomaniaStyle(Score* score);
 void applyPianomaniaStyle(Score* score);

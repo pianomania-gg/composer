@@ -49,19 +49,22 @@ private slots:
         const auto unset = chooseSongDetails(nullptr, {"Study", {}, 235});
         QVERIFY(!unset->difficultyRating.has_value());
     }
-    void staffSizeKeepsOrChangesTheScoreMultiple() {
-        QTimer::singleShot(0, [] { auto* dialog = QApplication::activeModalWidget();
-            QCOMPARE(dialog->findChild<QComboBox*>("songDetailsStaffSize")->currentData().toInt(), 2);
-            dialog->findChild<QPushButton*>("applySongDetails")->click(); });
-        SongDetails doubled {"Study", {}, {}};
-        doubled.staffScale = 2;
-        QCOMPARE(chooseSongDetails(nullptr, doubled)->staffScale, 2);
-        QTimer::singleShot(0, [] { auto* dialog = QApplication::activeModalWidget();
-            auto* staffSize = dialog->findChild<QComboBox*>("songDetailsStaffSize");
-            QCOMPARE(staffSize->currentData().toInt(), 1);
-            staffSize->setCurrentIndex(staffSize->findData(2));
-            dialog->findChild<QPushButton*>("applySongDetails")->click(); });
-        QCOMPARE(chooseSongDetails(nullptr, {"Study", {}, {}})->staffScale, 2);
+    void staffSizeKeepsOrChangesTheScoreSize() {
+        for (const QString size : { QStringLiteral("1.15"), QStringLiteral("2") }) {
+            QTimer::singleShot(0, [size] { auto* dialog = QApplication::activeModalWidget();
+                QCOMPARE(dialog->findChild<QComboBox*>("songDetailsStaffSize")->currentData().toString(), size);
+                dialog->findChild<QPushButton*>("applySongDetails")->click(); });
+            SongDetails sized {"Study", {}, {}};
+            sized.staffSize = size;
+            QCOMPARE(chooseSongDetails(nullptr, sized)->staffSize, size);
+            QTimer::singleShot(0, [size] { auto* dialog = QApplication::activeModalWidget();
+                auto* staffSize = dialog->findChild<QComboBox*>("songDetailsStaffSize");
+                QCOMPARE(staffSize->currentData().toString(), QStringLiteral("1"));
+                QVERIFY(staffSize->findData(size) > 0);
+                staffSize->setCurrentIndex(staffSize->findData(size));
+                dialog->findChild<QPushButton*>("applySongDetails")->click(); });
+            QCOMPARE(chooseSongDetails(nullptr, {"Study", {}, {}})->staffSize, size);
+        }
     }
     void validationAndCancelPreserveInput() {
         const SongDetails original {"Study", {{"composer", "Composer"}}, 165};

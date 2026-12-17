@@ -1140,9 +1140,9 @@ bool ProjectActionsController::editComposerSongDetails()
         if (valid && rating >= 0 && rating <= 999) details.difficultyRating = rating;
     }
     const QString staffScaleTag = QString::fromUtf16(mu::engraving::pm::STAFF_SCALE_TAG);
-    const std::optional<int> savedStaffScale
-        = mu::engraving::pm::parseStaffScale(muse::String::fromQString(meta.additionalTags.value(staffScaleTag).toString()));
-    details.staffScale = savedStaffScale.value_or(mu::engraving::pm::CATALOG_STAFF_SCALE);
+    const mu::engraving::pm::PmStaffSize* savedStaffSize
+        = mu::engraving::pm::parseStaffSize(muse::String::fromQString(meta.additionalTags.value(staffScaleTag).toString()));
+    details.staffSize = QString::fromUtf16((savedStaffSize ? savedStaffSize : &mu::engraving::pm::CATALOG_STAFF_SIZE)->tagValue);
     const auto selected = composer::chooseSongDetails(QApplication::activeWindow(), details);
     if (!selected) return false;
     meta.title = selected->title;
@@ -1155,9 +1155,14 @@ bool ProjectActionsController::editComposerSongDetails()
     meta.additionalTags[composer::SongDetailsVersionTag] = "1";
     if (selected->difficultyRating) meta.additionalTags[composer::DifficultyRatingTag] = QString::number(*selected->difficultyRating);
     else meta.additionalTags.remove(composer::DifficultyRatingTag);
-    if (selected->staffScale == mu::engraving::pm::CATALOG_STAFF_SCALE) meta.additionalTags.remove(staffScaleTag);
-    else meta.additionalTags[staffScaleTag] = QString::number(selected->staffScale);
-    if (savedStaffScale == selected->staffScale) {
+    const mu::engraving::pm::PmStaffSize* selectedStaffSize
+        = mu::engraving::pm::parseStaffSize(muse::String::fromQString(selected->staffSize));
+    IF_ASSERT_FAILED(selectedStaffSize) {
+        return false;
+    }
+    if (selectedStaffSize == &mu::engraving::pm::CATALOG_STAFF_SIZE) meta.additionalTags.remove(staffScaleTag);
+    else meta.additionalTags[staffScaleTag] = selected->staffSize;
+    if (savedStaffSize == selectedStaffSize) {
         project->setMetaInfo(meta, true);
         return true;
     }
@@ -1167,7 +1172,7 @@ bool ProjectActionsController::editComposerSongDetails()
     // and commits it, so one undo restores both the size and the tag.
     const auto masterNotation = project->masterNotation();
     masterNotation->notation()->undoStack()->prepareChanges(TranslatableString("undoableAction", "Edit song details"));
-    masterNotation->masterScore()->undoChangeStyleValues(mu::engraving::pm::pianomaniaStyleValues(selected->staffScale));
+    masterNotation->masterScore()->undoChangeStyleValues(mu::engraving::pm::pianomaniaStyleValues(*selectedStaffSize));
     project->setMetaInfo(meta, true);
     return true;
 }

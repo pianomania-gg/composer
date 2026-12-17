@@ -49,53 +49,47 @@ bool enforceStyleValue(Score* score, Sid sid, const PropertyValue& value)
 
 }
 
-std::optional<int> mu::engraving::pm::parseStaffScale(const muse::String& value)
+const PmStaffSize* mu::engraving::pm::parseStaffSize(const muse::String& value)
 {
     if (value.isEmpty()) {
-        return CATALOG_STAFF_SCALE;
+        return &CATALOG_STAFF_SIZE;
     }
 
-    bool valid = false;
-    const int scale = value.toInt(&valid);
-    if (!valid || value != muse::String::number(scale)) {
-        return std::nullopt;
-    }
-
-    for (const int allowed : STAFF_SCALES) {
-        if (scale == allowed) {
-            return scale;
+    for (const PmStaffSize& size : STAFF_SIZES) {
+        if (value == size.tagValue) {
+            return &size;
         }
     }
 
-    return std::nullopt;
+    return nullptr;
 }
 
-std::optional<int> mu::engraving::pm::staffScale(const Score* score)
+const PmStaffSize* mu::engraving::pm::staffSize(const Score* score)
 {
     if (!score) {
-        return std::nullopt;
+        return nullptr;
     }
 
-    return parseStaffScale(score->metaTag(String(STAFF_SCALE_TAG)));
+    return parseStaffSize(score->metaTag(String(STAFF_SCALE_TAG)));
 }
 
-std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues(int staffScale)
+std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues(const PmStaffSize& staffSize)
 {
-    const double printableWidth = PmPageGeometry::pageWidthIn - (2.0 * PmPageGeometry::pageMarginIn);
+    const double printableWidth = PmPageGeometry::pageWidthIn - (2.0 * staffSize.sideMarginIn);
 
     return {
         { Sid::pageWidth, PmPageGeometry::pageWidthIn },
         { Sid::pageHeight, PmPageGeometry::pageHeightIn },
         { Sid::pagePrintableWidth, printableWidth },
-        { Sid::pageEvenLeftMargin, PmPageGeometry::pageMarginIn },
-        { Sid::pageOddLeftMargin, PmPageGeometry::pageMarginIn },
+        { Sid::pageEvenLeftMargin, staffSize.sideMarginIn },
+        { Sid::pageOddLeftMargin, staffSize.sideMarginIn },
         { Sid::pageEvenTopMargin, PmPageGeometry::pageMarginIn },
         { Sid::pageEvenBottomMargin, PmPageGeometry::pageMarginIn },
         { Sid::pageOddTopMargin, PmPageGeometry::pageMarginIn },
         { Sid::pageOddBottomMargin, PmPageGeometry::pageMarginIn },
         { Sid::pageTwosided, false },
 
-        { Sid::spatium, PmPageGeometry::spatiumLayoutUnits * staffScale },
+        { Sid::spatium, staffSize.spatiumIn * DPI },
         { Sid::showHeader, false },
         { Sid::showFooter, false },
         { Sid::hideInstrumentNameIfOneInstrument, true },
@@ -152,14 +146,14 @@ std::unordered_map<Sid, PropertyValue> mu::engraving::pm::pianomaniaStyleValues(
 }
 
 namespace {
-// The Pianomania style for the score's own staff scale. A score whose tag
-// names no supported scale keeps its staff space; the coordinated export
+// The Pianomania style for the score's own staff size. A score whose tag
+// names no supported size keeps its staff space; the coordinated export
 // refuses it, so it never reaches the catalog.
 std::unordered_map<Sid, PropertyValue> scoreStyleValues(const Score* score)
 {
-    const std::optional<int> scale = pm::staffScale(score);
-    std::unordered_map<Sid, PropertyValue> values = pm::pianomaniaStyleValues(scale.value_or(pm::CATALOG_STAFF_SCALE));
-    if (!scale) {
+    const pm::PmStaffSize* size = pm::staffSize(score);
+    std::unordered_map<Sid, PropertyValue> values = pm::pianomaniaStyleValues(size ? *size : pm::CATALOG_STAFF_SIZE);
+    if (!size) {
         LOGE() << "Unsupported " << String(pm::STAFF_SCALE_TAG) << " '" << score->metaTag(String(pm::STAFF_SCALE_TAG))
                << "'; the staff space is left as saved";
         values.erase(Sid::spatium);
