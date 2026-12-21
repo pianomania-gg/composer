@@ -22,6 +22,12 @@
 
 #include <csignal>
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <QApplication>
 #include <QStyleHints>
 #include <QQuickWindow>
@@ -40,22 +46,41 @@
 #include "log.h"
 
 #ifndef MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT
+//! Says which signal killed the process, then lets that same signal end it, so the
+//! operating system records the faulting thread (on macOS, a crash report naming it).
+//! Only async-signal-safe calls belong here: no logger, no allocation, no exit(), which
+//! would run static destructors while other threads still use them.
 static void crashCallback(int signum)
 {
-    const char* signame = "UNKNOWN SIGNAME";
-    const char* sigdescript = "";
+    static constexpr char SIGILL_MESSAGE[] = "Composer crashed with SIGILL (illegal instruction)\n";
+    static constexpr char SIGSEGV_MESSAGE[] = "Composer crashed with SIGSEGV (invalid memory reference)\n";
+    static constexpr char SIGFPE_MESSAGE[] = "Composer crashed with SIGFPE (arithmetic error)\n";
+    static constexpr char OTHER_MESSAGE[] = "Composer crashed with a fatal signal\n";
+
+    const char* message = OTHER_MESSAGE;
+    size_t length = sizeof(OTHER_MESSAGE) - 1;
     switch (signum) {
     case SIGILL:
-        signame = "SIGILL";
-        sigdescript = "Illegal Instruction";
+        message = SIGILL_MESSAGE;
+        length = sizeof(SIGILL_MESSAGE) - 1;
         break;
     case SIGSEGV:
-        signame = "SIGSEGV";
-        sigdescript =  "Invalid memory reference";
+        message = SIGSEGV_MESSAGE;
+        length = sizeof(SIGSEGV_MESSAGE) - 1;
+        break;
+    case SIGFPE:
+        message = SIGFPE_MESSAGE;
+        length = sizeof(SIGFPE_MESSAGE) - 1;
         break;
     }
-    LOGE() << "Oops! Application crashed with signal: [" << signum << "] " << signame << "-" << sigdescript;
-    exit(EXIT_FAILURE);
+#ifdef _WIN32
+    _write(2, message, static_cast<unsigned int>(length));
+#else
+    [[maybe_unused]] const ssize_t written = write(STDERR_FILENO, message, length);
+#endif
+
+    std::signal(signum, SIG_DFL);
+    std::raise(signum);
 }
 
 #endif
