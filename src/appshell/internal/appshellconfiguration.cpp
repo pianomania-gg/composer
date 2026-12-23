@@ -37,7 +37,7 @@ using namespace mu::notation;
 
 static const std::string module_name("appshell");
 
-
+static const Settings::Key WELCOME_DIALOG_SHOW_ON_STARTUP_KEY(module_name, "application/welcomeDialogShowOnStartup");
 
 static const Settings::Key STARTUP_MODE_TYPE(module_name, "application/startup/modeStart");
 static const Settings::Key STARTUP_SCORE_PATH(module_name, "application/startup/startScore");
@@ -61,6 +61,8 @@ static const std::string SESSION_RESOURCE_NAME("SESSION");
 
 void AppShellConfiguration::init()
 {
+    settings()->setDefaultValue(WELCOME_DIALOG_SHOW_ON_STARTUP_KEY, Val(true));
+
     settings()->setDefaultValue(STARTUP_MODE_TYPE, Val(StartupModeType::StartEmpty));
     settings()->valueChanged(STARTUP_MODE_TYPE).onReceive(this, [this](const Val&) {
         m_startupModeTypeChanged.notify();
@@ -74,7 +76,15 @@ void AppShellConfiguration::init()
     fileSystem()->makePath(sessionDataPath());
 }
 
+bool AppShellConfiguration::welcomeDialogShowOnStartup() const
+{
+    return settings()->value(WELCOME_DIALOG_SHOW_ON_STARTUP_KEY).toBool();
+}
 
+void AppShellConfiguration::setWelcomeDialogShowOnStartup(bool show)
+{
+    settings()->setSharedValue(WELCOME_DIALOG_SHOW_ON_STARTUP_KEY, Val(show));
+}
 
 StartupModeType AppShellConfiguration::startupModeType() const
 {

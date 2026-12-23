@@ -22,22 +22,17 @@
 
 #pragma once
 
+#include <QImage>
 #include <QWidget>
 
 #include "modularity/ioc.h"
-#include "ui/iuiconfiguration.h"
-#include "languages/ilanguagesservice.h"
 #include "global/iapplication.h"
-
-class QSvgRenderer;
 
 namespace mu::appshell {
 class LoadingScreenView : public QWidget, public muse::Contextable
 {
     Q_OBJECT
 
-    muse::GlobalInject<muse::ui::IUiConfiguration> uiConfiguration;
-    muse::GlobalInject<muse::languages::ILanguagesService> languagesService;
     muse::ContextInject<muse::IApplication> application = { this };
 
 public:
@@ -47,6 +42,6 @@ private:
     bool event(QEvent* event) override;
     void draw(QPainter* painter);
 
-    QSvgRenderer* m_backgroundRenderer = nullptr;
+    QImage m_wordmark;
 };
 }

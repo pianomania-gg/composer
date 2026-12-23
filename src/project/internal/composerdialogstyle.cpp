@@ -22,7 +22,8 @@ const DialogFonts& dialogFonts()
             return QFontDatabase::applicationFontFamilies(id).value(0);
         };
         return DialogFonts { load("Inter-Regular.ttf"), load("Inter-Medium.ttf"),
-                             load("BarlowCondensed-ExtraBoldItalic.ttf") };
+                             load("BarlowCondensed-ExtraBoldItalic.ttf"),
+                             load("Inter-SemiBold.ttf"), load("Hybrid-Medium.ttf") };
     }();
     return fonts;
 }

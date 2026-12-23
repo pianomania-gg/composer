@@ -54,6 +54,8 @@ public:
 
     void init();
 
+    bool welcomeDialogShowOnStartup() const override;
+    void setWelcomeDialogShowOnStartup(bool show) override;
 
     StartupModeType startupModeType() const override;
     void setStartupModeType(StartupModeType type) override;

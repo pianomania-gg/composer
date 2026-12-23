@@ -22,13 +22,18 @@
 
 #include "newinstanceloadingscreenview.h"
 
-#include <QApplication>
 #include <QPainter>
-#include <QScreen>
+
+#include "launchcard.h"
+#include "project/internal/composerdialogstyle.h"
 
 #include "translation.h"
 
 using namespace mu::appshell;
+
+static constexpr qreal cornerRadius = 10.0;
+static constexpr QRectF trebleClefRect(-6.0, -126.0, 94.0, 246.0);
+static const QColor messageColor("#eef1f5");
 
 NewInstanceLoadingScreenView::NewInstanceLoadingScreenView(bool forNewScore, const QString& openingFileName, QWidget* parent)
     : QWidget(parent), muse::Contextable(muse::iocCtxForQWidget(this))
@@ -69,20 +74,15 @@ void NewInstanceLoadingScreenView::draw(QPainter* painter)
 {
     painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
 
-    // Draw background
-    QString bgColorStr = uiConfiguration()->currentTheme().values.value(muse::ui::BACKGROUND_PRIMARY_COLOR).toString();
-    painter->fillRect(0, 0, width(), height(), QColor(bgColorStr));
+    drawLaunchCard(painter, m_dialogSize, cornerRadius, trebleClefRect);
 
     // Draw message
-    QFont font(QString::fromStdString(uiConfiguration()->fontFamily()));
-    font.setPixelSize(uiConfiguration()->fontSize(muse::ui::FontSizeType::BODY_LARGE));
-    font.setBold(true);
+    QFont font(project::composer::dialogFonts().strong);
+    font.setWeight(QFont::DemiBold);
+    font.setPixelSize(15);
 
     painter->setFont(font);
-
-    QString messageColorStr = uiConfiguration()->currentTheme().values.value(muse::ui::FONT_PRIMARY_COLOR).toString();
-    QPen pen(messageColorStr);
-    painter->setPen(pen);
+    painter->setPen(messageColor);
 
     QFontMetrics fontMetrics(font);
     QRectF messageRectangle(0, 0, m_dialogSize.width(), m_dialogSize.height());

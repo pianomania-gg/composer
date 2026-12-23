@@ -4,6 +4,7 @@
 #include <QString>
 #include <QUrl>
 #include <optional>
+#include <vector>
 
 class QWidget;
 namespace mu::project::composer {
@@ -13,6 +14,9 @@ inline constexpr auto BackgroundTag = "pianomaniaBackground";
 // stockId names a bundled painting; it is empty for an image the user chose.
 struct BackgroundSelection { QByteArray bytes; QString fileName; QString stockId; };
 struct ExportSelection { BackgroundSelection background; QString destination; };
+// A bundled painting offered in the export dialog.
+struct StockPainting { QString title; QUrl url; };
+std::vector<StockPainting> stockPaintings();
 BackgroundSelection readBackground(const QString& path);
 std::optional<ExportSelection> chooseExport(QWidget* parent, const QString& suggestedPath);
 

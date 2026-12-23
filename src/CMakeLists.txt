@@ -108,6 +108,11 @@ if (MUE_BUILD_APPSHELL_TESTS AND MUSE_MODULE_UI_QML)
     add_subdirectory(appshell/qml/MuseScore/AppShell/tests)
 endif()
 
+# The startup tests compile the startup scenario against mocks, for the same reason.
+if (MUE_BUILD_APPSHELL_TESTS)
+    add_subdirectory(appshell/tests)
+endif()
+
 if (OS_IS_WASM)
     # Headless in-browser converter (Embind pmConvert). Replaces the old wasmtest
     # stub. The GUI/audio modules are turned off for the wasm headless profile in

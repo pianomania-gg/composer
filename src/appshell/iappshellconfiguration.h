@@ -37,6 +37,8 @@ class IAppShellConfiguration : MODULE_GLOBAL_INTERFACE
 public:
     virtual ~IAppShellConfiguration() = default;
 
+    virtual bool welcomeDialogShowOnStartup() const = 0;
+    virtual void setWelcomeDialogShowOnStartup(bool show) = 0;
 
     virtual StartupModeType startupModeType() const = 0;
     virtual void setStartupModeType(StartupModeType type) = 0;

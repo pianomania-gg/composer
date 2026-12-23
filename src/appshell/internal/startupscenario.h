@@ -72,7 +72,7 @@ private:
 
     void onStartupPageOpened(StartupModeType modeType);
 
-
+    void openWelcomeDialogIfNeeded();
     void openScore(const project::ProjectFile& file);
 
     void restoreLastSession();
@@ -81,6 +81,7 @@ private:
 
     std::string m_startupTypeStr;
     project::ProjectFile m_startupScoreFile;
+    bool m_startupPageOpened = false;
     bool m_startupCompleted = false;
 };
 }

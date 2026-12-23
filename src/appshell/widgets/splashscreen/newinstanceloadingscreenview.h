@@ -26,18 +26,11 @@
 #include <QWidget>
 
 #include "modularity/ioc.h"
-#include "ui/iuiconfiguration.h"
-#include "languages/ilanguagesservice.h"
-
-class QSvgRenderer;
 
 namespace mu::appshell {
 class NewInstanceLoadingScreenView : public QWidget, public muse::Contextable
 {
     Q_OBJECT
-
-    muse::GlobalInject<muse::ui::IUiConfiguration> uiConfiguration;
-    muse::GlobalInject<muse::languages::ILanguagesService> languagesService;
 
 public:
     explicit NewInstanceLoadingScreenView(bool forNewScore, const QString& openingFileName, QWidget* parent = nullptr);

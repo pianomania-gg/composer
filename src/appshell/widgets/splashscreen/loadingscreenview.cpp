@@ -22,30 +22,34 @@
 
 #include "loadingscreenview.h"
 
-#include <QApplication>
 #include <QPainter>
-#include <QScreen>
-#include <QSvgRenderer>
+
+#include "launchcard.h"
+#include "project/internal/composerdialogstyle.h"
 
 #include "translation.h"
 
 using namespace mu::appshell;
 
-static const QString imagePath(":/resources/LoadingScreen.svg");
-
 static constexpr QSize loadingScreenSize(800, 380);
+static constexpr qreal cornerRadius = 12.0;
+static constexpr QRectF trebleClefRect(-24.0, -325.0, 295.0, 773.0);
+static constexpr QRectF bassClefRect(629.0, 77.0, 207.0, 269.0);
 
-static const QColor messageColor("#F1F1EE");
+static constexpr QRectF wordmarkRect(185.0, 102.0, 430.0, 64.0);
+
+static const QColor nameColor("#eef1f5");
+static constexpr qreal nameBaseline = 229.0;
 
 static const QString website("pianomania.gg");
-static constexpr QRectF websiteRect(loadingScreenSize.width() - 48, loadingScreenSize.height() - 48, 0, 0);
-
-static const QColor versionNumberColor("#dfc879");
-static constexpr qreal versionNumberSpacing = 5.0;
+static const QColor versionColor("#ebc67d");
+static const QColor websiteColor("#a9b5c4");
+static constexpr QRectF versionRect(30.0, 314.0, 740.0, 20.0);
+static constexpr QRectF websiteRect(30.0, 334.0, 740.0, 20.0);
 
 LoadingScreenView::LoadingScreenView(QWidget* parent)
     : QWidget(parent), muse::Contextable(muse::iocCtxForQWidget(this)),
-    m_backgroundRenderer(new QSvgRenderer(imagePath, this))
+    m_wordmark(":/resources/welcome/pianomania-wordmark.png")
 {
     setAttribute(Qt::WA_TranslucentBackground);
     resize(loadingScreenSize);
@@ -66,37 +70,29 @@ void LoadingScreenView::draw(QPainter* painter)
 {
     painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
 
-    // Draw background
-    m_backgroundRenderer->render(painter);
+    drawLaunchCard(painter, loadingScreenSize, cornerRadius, trebleClefRect, bassClefRect);
+    painter->drawImage(wordmarkRect, m_wordmark.scaled((wordmarkRect.size() * devicePixelRatioF()).toSize(),
+                                                       Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
 
-    // Draw message
-    QFont font(QString::fromStdString(uiConfiguration()->fontFamily()));
-    font.setPixelSize(32);
-    font.setLetterSpacing(QFont::AbsoluteSpacing, 3.0);
+    // Draw the name under the wordmark
+    QFont font(project::composer::dialogFonts().heading);
+    font.setPixelSize(46);
     painter->setFont(font);
-    painter->setPen(messageColor);
-    painter->drawText(QRectF(48, 204, loadingScreenSize.width() - 96, 48), Qt::AlignCenter,
-                      muse::qtrc("appshell", "Composer"));
+    painter->setPen(nameColor);
+    const QString name = muse::qtrc("appshell", "Composer");
+    painter->drawText(QPointF((loadingScreenSize.width() - QFontMetricsF(font).horizontalAdvance(name)) / 2.0, nameBaseline), name);
 
-    font.setPixelSize(uiConfiguration()->fontSize());
-    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
-
+    font = QFont(project::composer::dialogFonts().controls);
+    font.setPixelSize(13);
     painter->setFont(font);
 
-    QPen pen(messageColor);
-    painter->setPen(pen);
-
-    Qt::AlignmentFlag alignment = layoutDirection() == Qt::RightToLeft ? Qt::AlignLeft : Qt::AlignRight;
-
-    // Draw website URL
-    QRectF websiteBoundingRect;
-    painter->drawText(websiteRect, Qt::AlignBottom | alignment | Qt::TextDontClip, website, &websiteBoundingRect);
+    const Qt::Alignment alignment = Qt::AlignVCenter | (layoutDirection() == Qt::RightToLeft ? Qt::AlignLeft : Qt::AlignRight);
 
     // Draw version number
-    pen.setColor(versionNumberColor);
-    painter->setPen(pen);
+    painter->setPen(versionColor);
+    painter->drawText(versionRect, alignment, muse::qtrc("appshell", "Version %1").arg(application()->productVersion().toString()));
 
-    painter->drawText(websiteRect.translated(0.0, -websiteBoundingRect.height() - versionNumberSpacing),
-                      Qt::AlignBottom | alignment | Qt::TextDontClip,
-                      muse::qtrc("appshell", "Version %1").arg(application()->productVersion().toString()));
+    // Draw website URL
+    painter->setPen(websiteColor);
+    painter->drawText(websiteRect, alignment, website);
 }
