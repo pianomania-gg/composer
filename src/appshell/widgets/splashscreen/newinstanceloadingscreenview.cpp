@@ -31,9 +31,9 @@
 
 using namespace mu::appshell;
 
-static constexpr qreal cornerRadius = 10.0;
-static constexpr QRectF trebleClefRect(-6.0, -126.0, 94.0, 246.0);
-static const QColor messageColor("#eef1f5");
+static constexpr qreal smallCardRadius = 10.0;
+static constexpr QRectF smallCardTrebleClefRect(-6.0, -126.0, 94.0, 246.0);
+static const QColor smallCardMessageColor("#eef1f5");
 
 NewInstanceLoadingScreenView::NewInstanceLoadingScreenView(bool forNewScore, const QString& openingFileName, QWidget* parent)
     : QWidget(parent), muse::Contextable(muse::iocCtxForQWidget(this))
@@ -74,7 +74,7 @@ void NewInstanceLoadingScreenView::draw(QPainter* painter)
 {
     painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
 
-    drawLaunchCard(painter, m_dialogSize, cornerRadius, trebleClefRect);
+    drawLaunchCard(painter, m_dialogSize, smallCardRadius, smallCardTrebleClefRect);
 
     // Draw message
     QFont font(project::composer::dialogFonts().strong);
@@ -82,7 +82,7 @@ void NewInstanceLoadingScreenView::draw(QPainter* painter)
     font.setPixelSize(15);
 
     painter->setFont(font);
-    painter->setPen(messageColor);
+    painter->setPen(smallCardMessageColor);
 
     QFontMetrics fontMetrics(font);
     QRectF messageRectangle(0, 0, m_dialogSize.width(), m_dialogSize.height());
