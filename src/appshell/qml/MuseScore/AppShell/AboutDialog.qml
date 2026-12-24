@@ -33,7 +33,7 @@ StyledDialogView {
 
     title: qsTrc("appshell/about", "About Pianomania Composer")
 
-    contentHeight: 448
+    contentHeight: 492
     contentWidth: 480
 
     AboutModel {
