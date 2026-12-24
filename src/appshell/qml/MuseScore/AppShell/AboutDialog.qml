@@ -59,8 +59,11 @@ StyledDialogView {
                 id: logo
                 Layout.alignment: Qt.AlignHCenter
 
-                source: "resources/mu_logo.svg"
-                sourceSize: Qt.size(100, 100)
+                Layout.preferredWidth: 100
+                Layout.preferredHeight: 100
+
+                source: "qrc:/resources/composer-logo.png"
+                mipmap: true
 
                 MouseArea {
                     anchors.fill: parent

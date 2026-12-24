@@ -259,8 +259,8 @@ StyledDialogView {
             Image {
                 anchors.horizontalCenter: parent.horizontalCenter
                 height: root.compact ? 48 : 84
-                width: height * 168 / 192
-                source: "qrc:/resources/welcome/pianomania-p.png"
+                width: height
+                source: "qrc:/resources/composer-logo.png"
                 mipmap: true
             }
             Text {
