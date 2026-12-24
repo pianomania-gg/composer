@@ -11,6 +11,8 @@ struct DialogFonts {
     QString controls;
     QString title;
     QString rating;
+    QString strong;
+    QString heading;
 };
 const DialogFonts& dialogFonts();
 

@@ -55,6 +55,21 @@ QString stockPath(const QString& id)
 {
     return QString(":/composer/backgrounds/%1.jpg").arg(id);
 }
+
+QUrl stockUrl(const QString& id)
+{
+    initializeBackgroundResources();
+    return QUrl(QStringLiteral("qrc") + stockPath(id));
+}
+}
+
+std::vector<StockPainting> stockPaintings()
+{
+    std::vector<StockPainting> paintings;
+    for (const auto& stock : stockBackgrounds) {
+        paintings.push_back({ QString::fromUtf8(stock.title), stockUrl(stock.id) });
+    }
+    return paintings;
 }
 
 BackgroundSelection readBackground(const QString& path)
@@ -339,8 +354,7 @@ QUrl backgroundUrl(const QString& tag, const QString& storeDirectory)
         const QString id = tag.mid(int(qstrlen(stockPrefix)));
         for (const auto& stock : stockBackgrounds) {
             if (id == QString::fromUtf8(stock.id)) {
-                initializeBackgroundResources();
-                return QUrl(QStringLiteral("qrc") + stockPath(id));
+                return stockUrl(id);
             }
         }
         throw std::runtime_error("Unknown bundled background \"" + tag.toStdString() + "\"");

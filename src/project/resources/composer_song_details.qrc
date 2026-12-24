@@ -2,6 +2,8 @@
     <qresource prefix="/composer/song-details">
         <file alias="Inter-Regular.ttf">song-details/Inter-Regular.ttf</file>
         <file alias="Inter-Medium.ttf">song-details/Inter-Medium.ttf</file>
+        <file alias="Inter-SemiBold.ttf">song-details/Inter-SemiBold.ttf</file>
+        <file alias="Inter-SemiBoldItalic.ttf">song-details/Inter-SemiBoldItalic.ttf</file>
         <file alias="BarlowCondensed-ExtraBoldItalic.ttf">song-details/BarlowCondensed-ExtraBoldItalic.ttf</file>
         <file alias="Inter-BlackItalic.ttf">song-details/Inter-BlackItalic.ttf</file>
         <file alias="Hybrid-Medium.ttf">song-details/Hybrid-Medium.ttf</file>

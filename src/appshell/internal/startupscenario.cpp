@@ -37,6 +37,8 @@ using namespace mu::appshell;
 using namespace muse;
 using namespace muse::actions;
 
+static const muse::UriQuery WELCOME_DIALOG_URI("musescore://welcomedialog");
+static const muse::UriQuery RESTORE_SESSION_URI("musescore://restoresession");
 static const muse::Uri HOME_URI("musescore://home");
 static const muse::Uri NOTATION_URI("musescore://notation");
 
@@ -151,11 +153,10 @@ void StartupScenario::runAfterSplashScreen()
 
     muse::async::Channel<Uri> opened = interactive()->opened();
     opened.onReceive(this, [this, opened, modeType](const Uri&) {
-        static bool once = false;
-        if (once) {
+        if (m_startupPageOpened) {
             return;
         }
-        once = true;
+        m_startupPageOpened = true;
 
         onStartupPageOpened(modeType);
 
@@ -194,6 +195,7 @@ void StartupScenario::onStartupPageOpened(StartupModeType modeType)
 
     switch (modeType) {
     case StartupModeType::StartEmpty:
+        openWelcomeDialogIfNeeded();
         break;
     case StartupModeType::StartWithNewScore:
         dispatcher()->dispatch("file-new");
@@ -211,7 +213,13 @@ void StartupScenario::onStartupPageOpened(StartupModeType modeType)
         openScore(file);
     } break;
     }
+}
 
+void StartupScenario::openWelcomeDialogIfNeeded()
+{
+    if (multiwindowsProvider()->windowCount() == 1 && configuration()->welcomeDialogShowOnStartup()) {
+        interactive()->open(WELCOME_DIALOG_URI);
+    }
 }
 
 void StartupScenario::openScore(const project::ProjectFile& file)
@@ -228,12 +236,9 @@ void StartupScenario::restoreLastSession()
         return;
     }
 
-    auto promise = interactive()->question(muse::trc("appshell", "The previous session quit unexpectedly."),
-                                           muse::trc("appshell", "Do you want to restore the session?"),
-                                           { IInteractive::Button::No, IInteractive::Button::Yes });
-
-    promise.onResolve(this, [this, recovery](const IInteractive::Result& res) {
-        if (res.isButton(IInteractive::Button::Yes)) {
+    //! NOTE Only an answer resolves this. A dialog closed without one keeps the session for the next launch.
+    interactive()->open(RESTORE_SESSION_URI).onResolve(this, [this, recovery](const Val& restore) {
+        if (restore.toBool()) {
             sessionsManager()->restore(recovery.projectsToReopen);
             tellWhatCannotBeRestored(recovery);
         } else {

@@ -40,6 +40,8 @@ target_sources(appshell PRIVATE
     internal/startupscenario.h
     widgets/splashscreen/splashscreen.cpp
     widgets/splashscreen/splashscreen.h
+    widgets/splashscreen/launchcard.cpp
+    widgets/splashscreen/launchcard.h
     widgets/splashscreen/loadingscreenview.cpp
     widgets/splashscreen/loadingscreenview.h
     widgets/splashscreen/newinstanceloadingscreenview.cpp
@@ -64,7 +66,12 @@ qt_add_resources(appshell appshell_resources
     PREFIX
         /
     FILES
-        resources/LoadingScreen.svg
+        resources/welcome/bass-clef.svg
+        resources/welcome/import-music.png
+        resources/welcome/musescore-studio-wordmark.png
+        resources/welcome/pianomania-p.png
+        resources/welcome/pianomania-wordmark.png
+        resources/welcome/treble-clef.svg
         resources/win_opengl_buglist.json
 )
 
